@@ -84,8 +84,8 @@ fn draw_panes(f: &mut Frame, app: &mut App, area: Rect) {
         f.render_widget(p, area);
         return;
     }
-    let n = app.panes.len() as u32;
-    let areas = Layout::horizontal((0..n).map(|_| Constraint::Ratio(1, n))).split(area);
+    let areas = app.layout.rects(area, app.panes.len());
+    app.pane_rects = areas.clone();
     let theme = Theme::default();
     for (i, &rect) in areas.iter().enumerate() {
         let focused = i == app.focus && !app.strong_focus && app.side.is_none();
@@ -428,7 +428,7 @@ const HELP: &[(&str, &str)] = &[
     (":find TEXTO", "help.find"),
     ("K", "help.k"),
     ("s", "help.s"),
-    ("^w v  ^w h/l  ^w q  ^w o", "help.window"),
+    ("^w v/s  ^w h/j/k/l  ^w q  ^w o", "help.window"),
     (":v MOD  gv", "help.version"),
     ("m{a-z}  '{a-z}  ''", "help.marks"),
     ("^o ^i", "help.jumps"),

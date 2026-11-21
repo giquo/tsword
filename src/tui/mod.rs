@@ -3,6 +3,7 @@
 mod app;
 mod finder;
 mod packages;
+mod split;
 mod state;
 mod text;
 mod ui;

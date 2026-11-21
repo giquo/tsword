@@ -3,9 +3,11 @@
 use std::collections::{BTreeMap, HashMap};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::layout::Rect;
 
 use super::finder::{self, Finder};
 use super::packages::{Outcome, Packages};
+use super::split::{self, Dir, Node};
 use super::state;
 use super::text;
 use crate::i18n::{self, t, tf};
@@ -73,6 +75,10 @@ pub struct StrongView {
 
 pub struct App {
     pub panes: Vec<Pane>,
+    /// Cómo se reparten los paneles en pantalla.
+    pub layout: Node,
+    /// Rectángulo de cada panel en el último dibujo (para `Ctrl-w h/j/k/l`).
+    pub pane_rects: Vec<Rect>,
     pub focus: usize,
     /// Posición actual, en la versificación del primer panel.
     pub pos: Pos,
@@ -132,6 +138,8 @@ impl App {
         let saved = state::load();
         let mut app = App {
             panes: Vec::new(),
+            layout: Node::default(),
+            pane_rects: Vec::new(),
             focus: 0,
             pos: Pos { book: 0, chapter: 1, verse: 1 },
             mode: Mode::Normal,
@@ -179,6 +187,7 @@ impl App {
                 }
             }
         }
+        app.layout = Node::row(app.panes.len());
         if app.panes.is_empty() {
             app.overlay = Overlay::Packages(Box::new(Packages::new()));
             app.message = Some((t("tui.install_first"), false));
@@ -747,8 +756,9 @@ impl App {
                 let keep = self.focus;
                 self.only(keep);
             }
-            "v" | "version" | "e" => self.set_version(arg, false),
-            "vs" | "vsplit" | "split" | "sp" => self.set_version(arg, true),
+            "v" | "version" | "e" => self.set_version(arg, None),
+            "vs" | "vsplit" => self.set_version(arg, Some(Dir::Row)),
+            "split" | "sp" => self.set_version(arg, Some(Dir::Col)),
             "set" | "se" => match arg {
                 "strongs" | "strong" => self.show_strongs = true,
                 "nostrongs" | "nostrong" => self.show_strongs = false,
@@ -821,7 +831,7 @@ impl App {
         installed_bibles().into_iter().map(|c| c.name).collect()
     }
 
-    fn set_version(&mut self, name: &str, split: bool) {
+    fn set_version(&mut self, name: &str, split: Option<Dir>) {
         let bibles = installed_bibles();
         let conf = if name.is_empty() {
             // Sin nombre: la siguiente Biblia instalada.
@@ -852,11 +862,13 @@ impl App {
         };
         if self.panes.is_empty() {
             self.panes.push(pane);
+            self.layout = Node::Leaf(0);
             self.focus = 0;
             let book = self.panes[0].bible.sys.books.iter().position(|x| x.osis == "John").unwrap_or(0);
             self.pos = Pos { book, chapter: 1, verse: 1 };
-        } else if split {
+        } else if let Some(dir) = split {
             self.panes.insert(self.focus + 1, pane);
+            self.layout.split(self.focus, dir);
             self.focus += 1;
         } else if self.focus == 0 {
             let old = self.panes[0].bible.sys;
@@ -885,6 +897,7 @@ impl App {
         } else {
             self.panes.remove(self.focus);
         }
+        self.layout.remove(self.focus);
         self.focus = self.focus.saturating_sub(1).min(self.panes.len() - 1);
         self.load();
     }
@@ -896,6 +909,7 @@ impl App {
         let new_pos = self.pane_pos(keep);
         let pane = self.panes.swap_remove(keep);
         self.panes = vec![pane];
+        self.layout = Node::Leaf(0);
         self.pos = new_pos;
         self.focus = 0;
         self.load();
@@ -925,7 +939,7 @@ impl App {
                         && let Some(name) = installed {
                             let is_bible = repo::find_installed(&name).is_some_and(|c| c.kind() == Kind::Bible);
                             if is_bible {
-                                self.set_version(&name, false);
+                                self.set_version(&name, None);
                             }
                         }
                 }
@@ -1041,6 +1055,7 @@ impl App {
                         let main_pos_key = self.pos_key(self.pos);
                         self.panes.retain(|p| installed.contains(&p.bible.name().to_lowercase()));
                         if self.panes.len() != before {
+                            self.layout = Node::row(self.panes.len());
                             self.focus = 0;
                             if let Some(p) = self.parse_key(&main_pos_key) {
                                 self.pos = p;
@@ -1309,7 +1324,7 @@ impl App {
                 }
             }
             (Pending::G, 'p') => self.open_packages(),
-            (Pending::G, 'v') => self.set_version("", false),
+            (Pending::G, 'v') => self.set_version("", None),
             (Pending::Z, 'z' | '.') => self.align = Some(Align::Center),
             (Pending::Z, 't') => self.align = Some(Align::Top),
             (Pending::Z, 'b' | '-') => self.align = Some(Align::Bottom),
@@ -1435,6 +1450,7 @@ impl App {
     fn window(&mut self, c: char) {
         match c {
             'v' | 's' => {
+                let dir = if c == 's' { Dir::Col } else { Dir::Row };
                 // Abre la siguiente Biblia instalada que no esté abierta.
                 let open: Vec<String> = self.panes.iter().map(|p| p.bible.name().to_lowercase()).collect();
                 let next = installed_bibles()
@@ -1443,27 +1459,43 @@ impl App {
                     .map(|c| c.name)
                     .or_else(|| self.panes.get(self.focus).map(|p| p.bible.name().to_string()));
                 match next {
-                    Some(n) => self.set_version(&n, true),
+                    Some(n) => self.set_version(&n, Some(dir)),
                     None => self.message = Some((t("tui.install_first"), true)),
                 }
             }
-            'l' | 'w' => {
-                if let Some(side) = self.side {
-                    match side {
-                        Side::Books => self.side = Some(Side::Chapters),
-                        Side::Chapters => self.side = None,
-                    }
+            'w' => {
+                if self.side.is_some() {
+                    self.side = None;
+                    self.focus = 0;
                 } else if self.strong_focus {
-                    if c == 'w' {
-                        self.strong_focus = false;
-                        self.focus_side(Side::Books);
-                    }
+                    self.strong_focus = false;
+                    self.focus_side(Side::Books);
                 } else if self.focus + 1 < self.panes.len() {
                     self.focus += 1;
                 } else if self.strong.is_some() {
                     self.strong_focus = true;
-                } else if c == 'w' {
+                } else {
                     self.focus_side(Side::Books);
+                }
+            }
+            'l' => {
+                if let Some(side) = self.side {
+                    match side {
+                        Side::Books => self.side = Some(Side::Chapters),
+                        Side::Chapters => {
+                            self.side = None;
+                            // El panel más a la izquierda (y arriba).
+                            self.focus = (0..self.panes.len())
+                                .min_by_key(|&i| self.pane_rects.get(i).map(|r| (r.x, r.y)).unwrap_or_default())
+                                .unwrap_or(0);
+                        }
+                    }
+                } else if !self.strong_focus {
+                    match split::neighbor(&self.pane_rects, self.focus, 'l') {
+                        Some(i) => self.focus = i,
+                        None if self.strong.is_some() => self.strong_focus = true,
+                        None => {}
+                    }
                 }
             }
             'h' => {
@@ -1473,10 +1505,18 @@ impl App {
                     }
                 } else if self.strong_focus {
                     self.strong_focus = false;
-                } else if self.focus > 0 {
-                    self.focus -= 1;
                 } else {
-                    self.focus_side(Side::Chapters);
+                    match split::neighbor(&self.pane_rects, self.focus, 'h') {
+                        Some(i) => self.focus = i,
+                        None => self.focus_side(Side::Chapters),
+                    }
+                }
+            }
+            'j' | 'k' => {
+                if self.side.is_none() && !self.strong_focus
+                    && let Some(i) = split::neighbor(&self.pane_rects, self.focus, c)
+                {
+                    self.focus = i;
                 }
             }
             'q' | 'c' => {

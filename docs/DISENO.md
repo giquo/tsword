@@ -85,7 +85,7 @@ Las referencias aceptan nombres en español e inglés, abreviaturas, sin importa
  NORMAL  Juan 3:16  SpaRV1909                                         Strong ✓  es
 ```
 
-Cuatro columnas: libros, capítulos, lectura y diccionario Strong (siempre visible; `K` lo llena). Cada panel de lectura va en su propio recuadro con la versión en el título; `Ctrl-w v` añade otro al lado.
+Cuatro columnas: libros, capítulos, lectura y diccionario Strong (siempre visible; `K` lo llena). Cada panel de lectura va en su propio recuadro con la versión en el título; `Ctrl-w v` añade otro al lado y `Ctrl-w s` debajo.
 
 ### Keymap (vim motions)
 
@@ -105,8 +105,8 @@ Cuatro columnas: libros, capítulos, lectura y diccionario Strong (siempre visib
 | `:find TEXTO` | lista todas las ocurrencias de una palabra o frase en la Biblia, con las coincidencias en negrilla y otro color; `Enter` va al versículo, `/` busca otra cosa, `Esc` cierra |
 | `K` | diccionario Strong de la palabra bajo el cursor (la primera con Strong, si no hay cursor) |
 | `s` | mostrar / ocultar números Strong |
-| `Ctrl-w v` | abrir otra versión en paralelo (siguen el mismo versículo) |
-| `Ctrl-w h` / `l` / `w` | moverse entre las columnas de libros y capítulos, los paneles y el panel Strong (con foco: `j`/`k` desplazan) |
+| `Ctrl-w v` / `Ctrl-w s` | abrir otra versión al lado / debajo (todas siguen el mismo versículo; se pueden combinar) |
+| `Ctrl-w h` / `j` / `k` / `l` / `w` | moverse (según la posición en pantalla) entre las columnas de libros y capítulos, los paneles y el panel Strong (con foco: `j`/`k` desplazan) |
 | en Libros / Capítulos | `j`/`k` mover, `gg`/`G` (`5G`), `Enter` o `l` elegir (libro → capítulos → lectura), `h` volver, `Esc` salir |
 | `Ctrl-w q` / `Ctrl-w o` | cerrar este panel / dejar solo este |
 | `gv` | pasar a la siguiente versión instalada |
@@ -123,7 +123,7 @@ Cuatro columnas: libros, capítulos, lectura y diccionario Strong (siempre visib
 | `:Jn 3:16`, `:Sal 23`, `:1 Juan 4` | ir a una referencia (español o inglés) |
 | `:16`, `:3:16` | versículo del capítulo actual / capítulo y versículo del libro actual |
 | `:v MÓDULO` (Tab completa) | cambiar la versión del panel |
-| `:vs MÓDULO` | abrir una versión en paralelo |
+| `:vs MÓDULO` / `:sp MÓDULO` | abrir una versión al lado / debajo |
 | `:close`, `:only` | cerrar el panel / dejar solo este |
 | `:strong G26` | buscar un número Strong |
 | `:set strongs`, `:set nostrongs`, `:set strongs!` | mostrar / ocultar / alternar los Strong |
