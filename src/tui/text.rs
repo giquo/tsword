@@ -113,6 +113,9 @@ pub struct Theme {
     pub strong: Style,
     pub number: Style,
     pub number_current: Style,
+    /// Fondo tenue de todas las líneas del versículo actual.
+    pub verse: Style,
+    /// Fondo de la palabra bajo el cursor.
     pub cursor: Style,
 }
 
@@ -126,7 +129,8 @@ impl Default for Theme {
             strong: Style::new().fg(Color::Yellow).add_modifier(Modifier::DIM),
             number: Style::new().fg(Color::DarkGray),
             number_current: Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-            cursor: Style::new().add_modifier(Modifier::REVERSED),
+            verse: Style::new().bg(Color::Rgb(30, 34, 42)),
+            cursor: Style::new().bg(Color::Rgb(68, 76, 92)),
         }
     }
 }
@@ -223,6 +227,11 @@ pub fn layout(
         }
         if !line.is_empty() {
             flush(&mut line, &mut lines);
+        }
+        if current {
+            for l in &mut lines[first_line..] {
+                l.style = l.style.patch(theme.verse);
+            }
         }
     }
     Laid { lines, starts, cursor_line }
