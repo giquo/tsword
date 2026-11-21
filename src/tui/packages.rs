@@ -88,6 +88,12 @@ impl Packages {
             .filter(|e| !e.conf.locked())
             .filter(|e| seen.insert(e.conf.name.to_lowercase()))
             .collect();
+        // Módulos instalados que no están en ningún catálogo (p. ej. importados a mano).
+        for conf in repo::installed() {
+            if !conf.locked() && seen.insert(conf.name.to_lowercase()) {
+                all.push(Entry { repo: &repo::LOCAL, conf });
+            }
+        }
         all.sort_by_key(|e| (e.conf.lang().to_lowercase(), e.conf.name.to_lowercase()));
         self.all = all;
         self.refresh_installed();
