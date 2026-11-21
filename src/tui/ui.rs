@@ -16,28 +16,55 @@ use crate::sword::books;
 
 const ACCENT: Color = Color::Yellow;
 const SCROLLOFF: usize = 2;
+/// Ancho desde el que se ven las cuatro columnas.
+const WIDE: u16 = 110;
+/// Ancho desde el que se ve la columna de capítulos y el diccionario al lado.
+const MEDIUM: u16 = 72;
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     let [main, status, cmdline] =
         Layout::vertical([Constraint::Min(3), Constraint::Length(1), Constraint::Length(1)]).areas(f.area());
 
-    // Cuatro columnas: libros | capítulos | lectura | diccionario.
-    let books_w = side_books_width(app);
-    let dict_w = (main.width / 4).clamp(24.min(main.width), 50);
-    let [books, chapters, reader, dict] = Layout::horizontal([
+    // Cuatro columnas: libros | capítulos | lectura | diccionario. En
+    // pantallas estrechas se ocultan las que sobran: libros y capítulos
+    // solo aparecen con foco (Ctrl-w h), y el diccionario solo con una
+    // entrada abierta (K), debajo del texto si no cabe al lado.
+    let wide = main.width >= WIDE;
+    let medium = main.width >= MEDIUM;
+    let side = app.side.is_some() && !app.panes.is_empty();
+    let has_strong = app.strong.is_some();
+    let show_books = side || (wide && !app.panes.is_empty());
+    let show_chapters = side || (medium && !app.panes.is_empty());
+    let dict_right = wide || (medium && has_strong);
+    let dict_below = !dict_right && has_strong;
+
+    let books_w = if show_books { side_books_width(app) } else { 0 };
+    let chap_w = if show_chapters { 8 } else { 0 };
+    let dict_w = if dict_right { (main.width / 4).clamp(24.min(main.width), 50) } else { 0 };
+    let [books, chapters, center, dict] = Layout::horizontal([
         Constraint::Length(books_w),
-        Constraint::Length(8),
+        Constraint::Length(chap_w),
         Constraint::Min(20),
         Constraint::Length(dict_w),
     ])
     .areas(main);
+    let (reader, dict) = if dict_below {
+        let [r, d] = Layout::vertical([Constraint::Percentage(55), Constraint::Percentage(45)]).areas(center);
+        (r, d)
+    } else {
+        (center, dict)
+    };
 
-    if !app.panes.is_empty() {
+    if show_books {
         draw_books(f, app, books);
+    }
+    if show_chapters {
         draw_chapters(f, app, chapters);
     }
     draw_panes(f, app, reader);
-    draw_strong(f, app, dict);
+    if dict_right || dict_below {
+        draw_strong(f, app, dict);
+    }
     draw_status(f, app, status);
     draw_cmdline(f, app, cmdline);
 
