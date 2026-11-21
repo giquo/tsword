@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use super::finder::{self, Finder};
 use super::packages::{Outcome, Packages};
 use super::state;
 use super::text;
@@ -36,6 +37,7 @@ pub enum Overlay {
     None,
     Packages(Box<Packages>),
     Help { scroll: usize },
+    Finder(Box<Finder>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -56,6 +58,13 @@ enum Pending {
     Window,
 }
 
+/// Columna lateral con foco: lista de libros o de capítulos.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Books,
+    Chapters,
+}
+
 pub struct StrongView {
     pub title: String,
     pub body: String,
@@ -71,6 +80,11 @@ pub struct App {
     pub overlay: Overlay,
     pub strong: Option<StrongView>,
     pub strong_focus: bool,
+    /// Foco en la columna de libros o de capítulos.
+    pub side: Option<Side>,
+    /// Libro y capítulo marcados en esas columnas (versificación del primer panel).
+    pub side_book: usize,
+    pub side_chapter: u16,
     pub show_strongs: bool,
     count: Option<u32>,
     pending: Option<Pending>,
@@ -124,6 +138,9 @@ impl App {
             overlay: Overlay::None,
             strong: None,
             strong_focus: false,
+            side: None,
+            side_book: 0,
+            side_chapter: 1,
             show_strongs: saved.strongs,
             count: None,
             pending: None,
@@ -599,6 +616,121 @@ impl App {
         self.message = Some((tf("search.not_found", &[("text", &query)]), true));
     }
 
+    // ── Buscador de palabras (:find) ─────────────────────────────────
+
+    fn open_finder(&mut self, query: &str) {
+        if self.panes.is_empty() {
+            self.message = Some((t("tui.install_first"), true));
+            return;
+        }
+        let q = query.trim();
+        if q.is_empty() {
+            self.overlay = Overlay::Finder(Box::new(Finder::new(true)));
+        } else {
+            self.overlay = Overlay::Finder(Box::new(Finder::new(false)));
+            self.run_finder(q.to_string());
+        }
+    }
+
+    /// Busca en la Biblia con foco y guarda los resultados en el overlay.
+    fn run_finder(&mut self, query: String) {
+        let bible = &self.panes[self.focus].bible;
+        let (hits, truncated) = finder::search(bible, &query);
+        if let Overlay::Finder(fd) = &mut self.overlay {
+            fd.query = query;
+            fd.hits = hits;
+            fd.truncated = truncated;
+            fd.searched = true;
+            fd.selected = 0;
+            fd.scroll = 0;
+        }
+    }
+
+    fn finder_key(&mut self, key: KeyEvent) {
+        enum Act {
+            None,
+            Search(String),
+            Close,
+            Jump(Pos),
+        }
+        let act = {
+            let Overlay::Finder(fd) = &mut self.overlay else { return };
+            if fd.typing {
+                match key.code {
+                    KeyCode::Esc => {
+                        fd.typing = false;
+                        Act::None
+                    }
+                    KeyCode::Enter => {
+                        fd.typing = false;
+                        let q = fd.query.trim().to_string();
+                        if q.is_empty() {
+                            return;
+                        }
+                        Act::Search(q)
+                    }
+                    KeyCode::Backspace => {
+                        fd.query.pop();
+                        Act::None
+                    }
+                    KeyCode::Char(c) => {
+                        fd.query.push(c);
+                        Act::None
+                    }
+                    _ => Act::None,
+                }
+            } else {
+                let n = fd.hits.len();
+                match key.code {
+                    KeyCode::Esc | KeyCode::Char('q') => Act::Close,
+                    KeyCode::Char('/') => {
+                        fd.typing = true;
+                        fd.query.clear();
+                        Act::None
+                    }
+                    KeyCode::Char('j') | KeyCode::Down => {
+                        fd.selected = (fd.selected + 1).min(n.saturating_sub(1));
+                        Act::None
+                    }
+                    KeyCode::Char('k') | KeyCode::Up => {
+                        fd.selected = fd.selected.saturating_sub(1);
+                        Act::None
+                    }
+                    KeyCode::Char('g') => {
+                        fd.selected = 0;
+                        Act::None
+                    }
+                    KeyCode::Char('G') => {
+                        fd.selected = n.saturating_sub(1);
+                        Act::None
+                    }
+                    KeyCode::Enter => match fd.hits.get(fd.selected) {
+                        Some(h) => Act::Jump(h.pos),
+                        None => Act::None,
+                    },
+                    _ => Act::None,
+                }
+            }
+        };
+        match act {
+            Act::None => {}
+            Act::Search(q) => self.run_finder(q),
+            Act::Close => self.overlay = Overlay::None,
+            Act::Jump(p) => {
+                self.overlay = Overlay::None;
+                // Igual que `/`: la posición va a la Biblia principal.
+                let focus = self.focus;
+                let main = if focus == 0 {
+                    p
+                } else {
+                    self.panes[0].bible.convert(self.panes[focus].bible.sys, p)
+                };
+                self.goto(main, true);
+                self.align = Some(Align::Center);
+            }
+        }
+    }
+
     // ── Comandos ──────────────────────────────────────────────────────
 
     fn command(&mut self, line: &str) {
@@ -636,6 +768,7 @@ impl App {
             }
             "pkg" | "packages" | "paquetes" => self.open_packages(),
             "help" | "h" | "ayuda" => self.overlay = Overlay::Help { scroll: 0 },
+            "find" | "fi" | "buscar" => self.open_finder(arg),
             "noh" | "nohlsearch" => self.message = None,
             "lang" => match i18n::Lang::parse(arg) {
                 Some(l) => {
@@ -880,6 +1013,11 @@ impl App {
             Mode::Normal => {}
         }
 
+        if matches!(self.overlay, Overlay::Finder(_)) {
+            self.finder_key(key);
+            return;
+        }
+
         match &mut self.overlay {
             Overlay::Packages(p) => {
                 let out = p.key(key, self.view_height.max(4));
@@ -926,7 +1064,7 @@ impl App {
                 }
                 return;
             }
-            Overlay::None => {}
+            Overlay::Finder(_) | Overlay::None => {}
         }
 
         self.normal(key);
@@ -954,6 +1092,9 @@ impl App {
             && self.strong_key(key) {
                 return;
             }
+        if self.side.is_some() && self.side_key(key) {
+            return;
+        }
 
         let half = (self.view_height / 2).max(1) as i64;
         let full = self.view_height.saturating_sub(2).max(1) as i64;
@@ -1149,7 +1290,12 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match (p, c) {
             (Pending::G, 'g') => {
-                if self.strong_focus {
+                if let Some(side) = self.side {
+                    match side {
+                        Side::Books => self.side_book = 0,
+                        Side::Chapters => self.side_chapter = 1,
+                    }
+                } else if self.strong_focus {
                     if let Some(v) = &mut self.strong {
                         v.scroll = 0;
                     }
@@ -1205,6 +1351,87 @@ impl App {
         self.count = None;
     }
 
+    /// Pasa el foco a la columna de libros o de capítulos, marcando la
+    /// posición actual.
+    fn focus_side(&mut self, side: Side) {
+        if self.panes.is_empty() {
+            return;
+        }
+        if self.side.is_none() {
+            self.side_book = self.pos.book;
+            self.side_chapter = self.pos.chapter;
+        }
+        self.strong_focus = false;
+        self.focus = 0;
+        self.side = Some(side);
+    }
+
+    /// Capítulos del libro marcado en la columna de libros.
+    pub fn side_chapters(&self) -> u16 {
+        self.panes
+            .first()
+            .and_then(|p| p.bible.sys.books.get(self.side_book))
+            .map(|b| b.chapters())
+            .unwrap_or(1)
+    }
+
+    /// Teclas de las columnas de libros y capítulos. Devuelve `true` si la usó.
+    fn side_key(&mut self, key: KeyEvent) -> bool {
+        let Some(side) = self.side else { return false };
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if ctrl {
+            return false;
+        }
+        let books = self.panes.first().map(|p| p.bible.sys.books.len()).unwrap_or(0);
+        let chapters = self.side_chapters() as usize;
+        let (sel, len) = match side {
+            Side::Books => (self.side_book, books),
+            Side::Chapters => (self.side_chapter as usize - 1, chapters),
+        };
+        let last = len.saturating_sub(1);
+        let new = match key.code {
+            KeyCode::Char('j') | KeyCode::Down => (sel + self.take_count() as usize).min(last),
+            KeyCode::Char('k') | KeyCode::Up => sel.saturating_sub(self.take_count() as usize),
+            KeyCode::Char('G') => match self.count.take() {
+                Some(n) => (n as usize).clamp(1, len.max(1)) - 1,
+                None => last,
+            },
+            KeyCode::Enter | KeyCode::Char('l') | KeyCode::Right => {
+                match side {
+                    Side::Books => self.side = Some(Side::Chapters),
+                    Side::Chapters => {
+                        let pos = Pos { book: self.side_book, chapter: self.side_chapter, verse: 1 };
+                        self.side = None;
+                        self.goto(pos, true);
+                        self.align = Some(Align::Top);
+                    }
+                }
+                return true;
+            }
+            KeyCode::Char('h') | KeyCode::Left => {
+                if side == Side::Chapters {
+                    self.side = Some(Side::Books);
+                }
+                return true;
+            }
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.side = None;
+                return true;
+            }
+            _ => return false,
+        };
+        match side {
+            Side::Books => {
+                if new != self.side_book {
+                    self.side_book = new;
+                    self.side_chapter = if new == self.pos.book { self.pos.chapter } else { 1 };
+                }
+            }
+            Side::Chapters => self.side_chapter = new as u16 + 1,
+        }
+        true
+    }
+
     fn window(&mut self, c: char) {
         match c {
             'v' | 's' => {
@@ -1221,24 +1448,35 @@ impl App {
                 }
             }
             'l' | 'w' => {
-                if self.strong_focus {
+                if let Some(side) = self.side {
+                    match side {
+                        Side::Books => self.side = Some(Side::Chapters),
+                        Side::Chapters => self.side = None,
+                    }
+                } else if self.strong_focus {
                     if c == 'w' {
                         self.strong_focus = false;
-                        self.focus = 0;
+                        self.focus_side(Side::Books);
                     }
                 } else if self.focus + 1 < self.panes.len() {
                     self.focus += 1;
                 } else if self.strong.is_some() {
                     self.strong_focus = true;
                 } else if c == 'w' {
-                    self.focus = 0;
+                    self.focus_side(Side::Books);
                 }
             }
             'h' => {
-                if self.strong_focus {
+                if let Some(side) = self.side {
+                    if side == Side::Chapters {
+                        self.side = Some(Side::Books);
+                    }
+                } else if self.strong_focus {
                     self.strong_focus = false;
+                } else if self.focus > 0 {
+                    self.focus -= 1;
                 } else {
-                    self.focus = self.focus.saturating_sub(1);
+                    self.focus_side(Side::Chapters);
                 }
             }
             'q' | 'c' => {
@@ -1250,6 +1488,7 @@ impl App {
                 }
             }
             'o' => {
+                self.side = None;
                 let keep = self.focus;
                 self.only(keep);
                 self.strong = None;

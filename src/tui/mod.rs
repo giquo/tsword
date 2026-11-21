@@ -1,6 +1,7 @@
 //! La interfaz de terminal (ratatui).
 
 mod app;
+mod finder;
 mod packages;
 mod state;
 mod text;
