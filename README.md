@@ -5,9 +5,17 @@ Una Biblia para la terminal, escrita en Rust.
 - **Comando:** `console-word`
 - **Traducciones libres**, descargadas y guardadas localmente desde los repositorios SWORD (CrossWire, eBible.org y otros): unos 2100 módulos en cientos de idiomas.
 - **Números Strong** en el texto y **diccionarios Strong** hebreo y griego.
-- **TUI con vim motions** (en desarrollo, ver [docs/DISENO.md](docs/DISENO.md)).
+- **TUI con vim motions**: versiones en paralelo, panel Strong (`K`), búsqueda, marcadores y gestor de paquetes (`gp`). Ver [docs/DISENO.md](docs/DISENO.md).
 
-## Uso (CLI, etapa 1)
+## TUI
+
+```sh
+console-word        # abre la TUI (F1 o :help muestra las teclas)
+```
+
+`j`/`k` versículo · `{`/`}` capítulo · `[[`/`]]` libro · `:Jn 3:16` ir a · `/` buscar · `w`/`W` palabra · `K` Strong · `s` mostrar Strong · `Ctrl-w v` paralelo · `gp` paquetes · `:q` salir.
+
+## CLI
 
 ```sh
 console-word update                          # descarga los catálogos

@@ -4,6 +4,7 @@ mod i18n;
 mod paths;
 mod repo;
 mod sword;
+mod tui;
 
 use std::io::IsTerminal;
 use std::process::ExitCode;
@@ -132,9 +133,11 @@ fn main() -> ExitCode {
         Some(("read", m)) => cmd_read(m),
         Some(("strong", m)) => cmd_strong(m),
         _ => {
-            println!("{}\n", t("tui.soon"));
-            let _ = cli().print_help();
-            Ok(())
+            if !std::io::stdout().is_terminal() {
+                let _ = cli().print_help();
+                return ExitCode::SUCCESS;
+            }
+            tui::run().map_err(|e| e.to_string())
         }
     };
     match result {
@@ -539,7 +542,7 @@ fn cmd_strong(m: &ArgMatches) -> Res {
         found = true;
         println!("── {} · {} ──", conf.name, number);
         let spans = markup::render(&body, conf.markup());
-        println!("{}\n", tidy(&markup::to_plain(&spans, false)));
+        println!("{}\n", markup::tidy(&markup::to_plain(&spans, false)));
     }
     if !found {
         return Err(tf("strong.not_found", &[("number", &number)]));
@@ -547,18 +550,3 @@ fn cmd_strong(m: &ArgMatches) -> Res {
     Ok(())
 }
 
-/// Quita espacios al inicio y final de cada línea y deja como mucho una
-/// línea en blanco seguida.
-fn tidy(s: &str) -> String {
-    let mut out = Vec::new();
-    for line in s.lines().map(str::trim) {
-        if line.is_empty() && out.last().is_none_or(|l: &&str| l.is_empty()) {
-            continue;
-        }
-        out.push(line);
-    }
-    while out.last().is_some_and(|l| l.is_empty()) {
-        out.pop();
-    }
-    out.join("\n")
-}

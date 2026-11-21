@@ -53,6 +53,7 @@ impl Repo {
     }
 }
 
+#[derive(Clone)]
 pub struct Entry {
     pub repo: &'static Repo,
     pub conf: Conf,
@@ -239,13 +240,20 @@ pub fn install(entry: &Entry, mut progress: impl FnMut(&str, usize)) -> Result<(
     ));
     let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging)?;
-    for file in &files {
-        if file.contains('/') || file.contains("..") {
-            continue;
+    let mut download = || -> Result<(), Error> {
+        for file in &files {
+            if file.contains('/') || file.contains("..") {
+                continue;
+            }
+            let data = get(&agent, &format!("{url}{file}"))?;
+            progress(file, data.len());
+            fs::write(staging.join(percent_decode(file)), data)?;
         }
-        let data = get(&agent, &format!("{url}{file}"))?;
-        progress(file, data.len());
-        fs::write(staging.join(percent_decode(file)), data)?;
+        Ok(())
+    };
+    if let Err(e) = download() {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(e);
     }
     if target.exists() {
         fs::remove_dir_all(&target)?;

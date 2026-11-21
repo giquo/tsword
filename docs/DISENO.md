@@ -70,9 +70,9 @@ console-word strong H7225 | G26
 
 Las referencias aceptan nombres en español e inglés, abreviaturas, sin importar tildes ni mayúsculas: `Jn 3.16`, `1 Juan 1:9`, `Sal 23`, `Gn 1:31-2:3`, `John.3.16`. Si la abreviatura es ambigua (`Jo`), se listan las opciones.
 
-## TUI (etapa 2)
+## TUI (etapa 2, ya funciona)
 
-Basada en `ratatui` + `crossterm` (igual que tuinamp).
+`console-word` sin argumentos abre la TUI, hecha con `ratatui`. Recuerda las versiones abiertas, la posición, los marcadores y si se muestran los Strong (en `<datos>/state.txt`). Si no hay ninguna Biblia instalada, abre el gestor de paquetes.
 
 ```
 ┌ SpaRV1909 · Juan 3 ──────────────────────────────┬ Strong G26 ─────────────┐
@@ -94,21 +94,47 @@ Basada en `ratatui` + `crossterm` (igual que tuinamp).
 | Tecla | Acción |
 |---|---|
 | `j` / `k` | versículo siguiente / anterior (`5j` acepta contador) |
-| `w` / `b` / `e` | palabra siguiente / anterior / fin de palabra (cursor de palabra, para Strong) |
+| `w` / `b` (`e` = `w`) | palabra siguiente / anterior: el cursor de palabra, para Strong |
+| `W` / `B` | palabra siguiente / anterior **con número Strong** (sin salir del capítulo) |
+| `0` / `$` | primera / última palabra del versículo |
 | `}` / `{` | capítulo siguiente / anterior |
 | `]]` / `[[` | libro siguiente / anterior |
-| `gg` / `G` | inicio / fin del capítulo; `12G` = versículo 12 |
-| `Ctrl-d` / `Ctrl-u`, `Ctrl-f` / `Ctrl-b` | media página / página |
+| `gg` / `G` | primer / último versículo; `12G` = versículo 12 |
+| `H` / `M` / `L` | versículo arriba / al medio / abajo de la pantalla |
+| `Ctrl-d` / `Ctrl-u`, `Ctrl-f` / `Ctrl-b`, `Ctrl-e` / `Ctrl-y` | media página / página / una línea |
 | `zz` / `zt` / `zb` | centrar / arriba / abajo |
-| `:` | línea de comandos: `:Jn 3:16`, `:v RV1909`, `:set strongs`, `:q` |
-| `/` `?` | buscar en el texto (`n` / `N` para siguiente / anterior) |
-| `K` | abrir la entrada Strong de la palabra bajo el cursor (como `K` en vim) |
-| `Ctrl-w` + `h/j/k/l`, `Ctrl-w v` | moverse entre paneles, dividir para versiones en paralelo |
-| `m{a-z}` / `'{a-z}` | marcadores |
-| `Ctrl-o` / `Ctrl-i` | historial de navegación (atrás / adelante) |
+| `/` `?` | buscar en toda la Biblia, sin importar tildes (`n` / `N` para siguiente / anterior) |
+| `K` | diccionario Strong de la palabra bajo el cursor (la primera con Strong, si no hay cursor) |
 | `s` | mostrar / ocultar números Strong |
-| `gp` | gestor de paquetes (buscar / instalar dentro de la TUI) |
-| `q` / `:q` | cerrar panel / salir |
+| `Ctrl-w v` | abrir otra versión en paralelo (siguen el mismo versículo) |
+| `Ctrl-w h` / `l` / `w` | moverse entre paneles y el panel Strong (con foco: `j`/`k` desplazan) |
+| `Ctrl-w q` / `Ctrl-w o` | cerrar este panel / dejar solo este |
+| `gv` | pasar a la siguiente versión instalada |
+| `m{a-z}` / `'{a-z}` / `''` | poner marcador / ir al marcador / volver al salto anterior |
+| `Ctrl-o` / `Ctrl-i` (Tab) | historial de saltos: atrás / adelante |
+| `gp` | gestor de paquetes |
+| `F1`, `:help` | ayuda con las teclas |
+| `q` | cerrar el panel Strong o el panel actual; con uno solo, salir |
+
+### Comandos `:`
+
+| Comando | Acción |
+|---|---|
+| `:Jn 3:16`, `:Sal 23`, `:1 Juan 4` | ir a una referencia (español o inglés) |
+| `:16`, `:3:16` | versículo del capítulo actual / capítulo y versículo del libro actual |
+| `:v MÓDULO` (Tab completa) | cambiar la versión del panel |
+| `:vs MÓDULO` | abrir una versión en paralelo |
+| `:close`, `:only` | cerrar el panel / dejar solo este |
+| `:strong G26` | buscar un número Strong |
+| `:set strongs`, `:set nostrongs`, `:set strongs!` | mostrar / ocultar / alternar los Strong |
+| `:pkg` | gestor de paquetes |
+| `:q` | salir |
+
+### Gestor de paquetes (`gp`)
+
+Lista los módulos de los catálogos, quitando los bloqueados y los repetidos. Arranca filtrado por el idioma de la interfaz.
+
+`j`/`k` mover · `/` filtrar (una palabra que es un código de idioma, como `es` o `grc`, filtra por idioma; las demás buscan en el nombre y la descripción) · `s` solo con Strong · `t` tipo (Biblias / diccionarios / todo) · `Enter` instalar (en segundo plano) · `x` quitar · `u` actualizar catálogos · `q` cerrar.
 
 ## Idioma de la interfaz
 

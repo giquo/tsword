@@ -1,0 +1,349 @@
+//! Dibujo de la TUI.
+
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Cell, Clear, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::Frame;
+use unicode_width::UnicodeWidthStr;
+
+use super::app::{Align, App, Mode, Overlay};
+use super::packages::Packages;
+use super::text::{self, Theme};
+use crate::i18n::{t, tf};
+use crate::sword::books;
+
+const ACCENT: Color = Color::Yellow;
+const SCROLLOFF: usize = 2;
+
+pub fn draw(f: &mut Frame, app: &mut App) {
+    let [main, status, cmdline] =
+        Layout::vertical([Constraint::Min(3), Constraint::Length(1), Constraint::Length(1)]).areas(f.area());
+
+    let (reader, strong) = if app.strong.is_some() {
+        let w = (main.width * 2 / 5).clamp(30.min(main.width), 60);
+        let [r, s] = Layout::horizontal([Constraint::Min(20), Constraint::Length(w)]).areas(main);
+        (r, Some(s))
+    } else {
+        (main, None)
+    };
+
+    draw_panes(f, app, reader);
+    if let Some(area) = strong {
+        draw_strong(f, app, area);
+    }
+    draw_status(f, app, status);
+    draw_cmdline(f, app, cmdline);
+
+    match &mut app.overlay {
+        Overlay::Packages(p) => draw_packages(f, p, main),
+        Overlay::Help { scroll } => draw_help(f, scroll, main),
+        Overlay::None => {}
+    }
+}
+
+fn draw_panes(f: &mut Frame, app: &mut App, area: Rect) {
+    if app.panes.is_empty() {
+        let p = Paragraph::new(vec![Line::raw(""), Line::raw(t("tui.install_first"))])
+            .centered()
+            .block(Block::bordered().border_type(BorderType::Rounded).title(" The Console Word "));
+        f.render_widget(p, area);
+        return;
+    }
+    let n = app.panes.len() as u32;
+    let areas = Layout::horizontal((0..n).map(|_| Constraint::Ratio(1, n))).split(area);
+    let theme = Theme::default();
+    for (i, &rect) in areas.iter().enumerate() {
+        let focused = i == app.focus && !app.strong_focus;
+        let pos = app.pane_pos(i);
+        let pane = &app.panes[i];
+        let book = books::display_name(pane.bible.book(pos));
+        let title = format!(" {} · {} {} ", pane.bible.name(), book, pos.chapter);
+        let border = if focused { Style::new().fg(ACCENT) } else { Style::new().fg(Color::DarkGray) };
+        let block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(border)
+            .title(Span::styled(title, if focused { border.add_modifier(Modifier::BOLD) } else { border }));
+        let inner = block.inner(rect);
+        f.render_widget(block, rect);
+
+        let height = inner.height as usize;
+        if pane.verses.is_empty() {
+            let p = Paragraph::new(vec![Line::raw(""), Line::styled(t("tui.no_text"), Style::new().fg(Color::DarkGray))])
+                .centered();
+            f.render_widget(p, inner);
+            continue;
+        }
+        let word = if i == app.focus { pane.word } else { None };
+        let laid = text::layout(&pane.verses, inner.width.saturating_sub(1), app.show_strongs, (pos.verse, word), &theme);
+
+        // Que el cursor quede visible (o alineado, tras zz/zt/zb).
+        let total = laid.lines.len();
+        let cursor = laid.cursor_line;
+        let verse_start = laid.starts.iter().find(|s| s.0 == pos.verse).map(|s| s.1).unwrap_or(cursor);
+        let so = SCROLLOFF.min(height / 4);
+        let pane = &mut app.panes[i];
+        if i == app.focus {
+            match app.align {
+                Some(Align::Center) => pane.scroll = verse_start.saturating_sub(height / 3),
+                Some(Align::Top) => pane.scroll = verse_start.saturating_sub(so.min(1)),
+                Some(Align::Bottom) => pane.scroll = (cursor + 1).saturating_sub(height),
+                None => {
+                    if cursor < pane.scroll + so {
+                        pane.scroll = cursor.saturating_sub(so);
+                    } else if cursor + so >= pane.scroll + height {
+                        pane.scroll = (cursor + so + 1).saturating_sub(height);
+                    }
+                }
+            }
+        } else if app.align.is_some() || verse_start < pane.scroll || verse_start >= pane.scroll + height {
+            // Los otros paneles siguen al versículo actual.
+            pane.scroll = verse_start.saturating_sub(height / 3);
+        }
+        pane.scroll = pane.scroll.min(total.saturating_sub(1));
+
+        let visible: Vec<Line> = laid.lines.into_iter().skip(pane.scroll).take(height).collect();
+        f.render_widget(Paragraph::new(visible), inner);
+
+        if i == app.focus {
+            app.view_height = height;
+            app.starts = laid.starts;
+            app.cursor_line = cursor;
+        }
+    }
+    app.align = None;
+}
+
+fn draw_strong(f: &mut Frame, app: &mut App, area: Rect) {
+    let Some(view) = &mut app.strong else { return };
+    let focused = app.strong_focus;
+    let border = if focused { Style::new().fg(ACCENT) } else { Style::new().fg(Color::DarkGray) };
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(border)
+        .title(Span::styled(format!(" Strong · {} ", view.title), border.add_modifier(Modifier::BOLD)));
+    let inner = block.inner(area);
+    let lines: Vec<Line> = view
+        .body
+        .lines()
+        .map(|l| {
+            if l.starts_with("── ") {
+                Line::styled(l.to_string(), Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD))
+            } else {
+                Line::raw(l.to_string())
+            }
+        })
+        .collect();
+    let width = inner.width.max(1) as usize;
+    let total: usize = lines.iter().map(|l| l.width().div_ceil(width).max(1)).sum();
+    let p = Paragraph::new(lines).wrap(Wrap { trim: false });
+    view.scroll = view.scroll.min(total.saturating_sub(inner.height as usize));
+    f.render_widget(p.scroll((view.scroll as u16, 0)).block(block), area);
+}
+
+fn draw_status(f: &mut Frame, app: &App, area: Rect) {
+    let (mode, color) = match (&app.mode, &app.overlay) {
+        (Mode::Command(_), _) => (t("mode.command"), Color::Blue),
+        (Mode::Search { .. }, _) => (t("mode.search"), Color::Magenta),
+        (_, Overlay::Packages(_)) => (t("mode.packages"), Color::Green),
+        (_, Overlay::Help { .. }) => (t("mode.help"), Color::Cyan),
+        _ if app.strong_focus => ("STRONG".to_string(), Color::Yellow),
+        _ => (t("mode.normal"), ACCENT),
+    };
+    let mut left = vec![
+        Span::styled(format!(" {mode} "), Style::new().fg(Color::Black).bg(color).add_modifier(Modifier::BOLD)),
+        Span::raw(" "),
+        Span::styled(app.reference(), Style::new().add_modifier(Modifier::BOLD)),
+    ];
+    let names: Vec<String> = app.panes.iter().map(|p| p.bible.name().to_string()).collect();
+    if !names.is_empty() {
+        left.push(Span::styled(format!("  {}", names.join(" │ ")), Style::new().fg(Color::DarkGray)));
+    }
+    let strong = if app.show_strongs { "Strong ✓" } else { "Strong ✗" };
+    let right = format!("{}  {}  {}  ", app.pending_label(), strong, crate::i18n::lang().code());
+    let bar = Style::new().bg(Color::Rgb(40, 40, 48));
+    f.render_widget(Paragraph::new(Line::from(left)).style(bar), area);
+    f.render_widget(Paragraph::new(right).right_aligned().style(bar.fg(Color::Gray)), area);
+}
+
+fn draw_cmdline(f: &mut Frame, app: &App, area: Rect) {
+    match &app.mode {
+        Mode::Command(buf) => {
+            f.render_widget(Paragraph::new(format!(":{buf}")), area);
+            f.set_cursor_position((area.x + 1 + buf.width() as u16, area.y));
+        }
+        Mode::Search { forward, text } => {
+            let c = if *forward { '/' } else { '?' };
+            f.render_widget(Paragraph::new(format!("{c}{text}")), area);
+            f.set_cursor_position((area.x + 1 + text.width() as u16, area.y));
+        }
+        Mode::Normal => {
+            if let Some((msg, err)) = &app.message {
+                let style = if *err { Style::new().fg(Color::Red) } else { Style::new() };
+                f.render_widget(Paragraph::new(Span::styled(msg.clone(), style)), area);
+            } else {
+                let hint = Span::styled(t("tui.hint"), Style::new().fg(Color::DarkGray));
+                f.render_widget(Paragraph::new(hint), area);
+            }
+        }
+    }
+}
+
+fn centered(area: Rect, w_pct: u16, h_pct: u16) -> Rect {
+    let w = (area.width * w_pct / 100).max(40.min(area.width));
+    let h = (area.height * h_pct / 100).max(10.min(area.height));
+    Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h }
+}
+
+fn human_size(bytes: u64) -> String {
+    match bytes {
+        b if b >= 1 << 20 => format!("{:.1} MB", b as f64 / (1 << 20) as f64),
+        b => format!("{} KB", b >> 10),
+    }
+}
+
+fn draw_packages(f: &mut Frame, p: &mut Packages, area: Rect) {
+    let rect = centered(area, 94, 90);
+    f.render_widget(Clear, rect);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(Color::Green))
+        .title(Span::styled(format!(" {} ", t("pkg.title")), Style::new().fg(Color::Green).add_modifier(Modifier::BOLD)));
+    let inner = block.inner(rect);
+    f.render_widget(block, rect);
+    let [filters, table_area, details, keys] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(3),
+        Constraint::Length(3),
+        Constraint::Length(1),
+    ])
+    .areas(inner);
+
+    let filter_text = if p.typing { format!("{}▏", p.filter) } else { p.filter.clone() };
+    let line = Line::from(vec![
+        Span::styled(format!("{}: ", t("pkg.type")), Style::new().fg(Color::DarkGray)),
+        Span::raw(p.kind.label()),
+        Span::styled(format!("   {}: ", t("col.strong")), Style::new().fg(Color::DarkGray)),
+        Span::raw(if p.only_strongs { t("pkg.strong_only") } else { t("pkg.all") }),
+        Span::styled(format!("   {}: ", t("pkg.filter")), Style::new().fg(Color::DarkGray)),
+        Span::styled(filter_text, if p.typing { Style::new().fg(ACCENT) } else { Style::new() }),
+        Span::styled(
+            format!("   {}/{}", p.shown.len(), p.total()),
+            Style::new().fg(Color::DarkGray),
+        ),
+    ]);
+    f.render_widget(Paragraph::new(line), filters);
+
+    let header = Row::new(
+        ["", &t("col.module"), &t("col.lang"), &t("col.strong"), &t("col.size"), &t("col.license"), &t("col.description")]
+            .map(|h| Cell::from(h.to_string())),
+    )
+    .style(Style::new().add_modifier(Modifier::BOLD).fg(Color::Gray));
+    let rows: Vec<Row> = (0..p.shown.len())
+        .filter_map(|i| p.entry(i))
+        .map(|e| {
+            let c = &e.conf;
+            let mark = if p.installed.contains(&c.name.to_lowercase()) { "●" } else { " " };
+            let strong = match (c.strong_dict(), c.has_strongs()) {
+                (Some('H'), _) => t("strong.dict_h"),
+                (Some(_), _) => t("strong.dict_g"),
+                (None, true) => "✓".to_string(),
+                (None, false) => "".to_string(),
+            };
+            Row::new(vec![
+                Cell::from(mark).style(Style::new().fg(Color::Green)),
+                Cell::from(c.name.clone()),
+                Cell::from(c.lang().to_string()),
+                Cell::from(strong).style(Style::new().fg(Color::Green)),
+                Cell::from(c.install_size().map(human_size).unwrap_or_default()),
+                Cell::from(c.license().to_string()),
+                Cell::from(c.description(crate::i18n::lang().code())),
+            ])
+        })
+        .collect();
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Length(1),
+            Constraint::Length(18),
+            Constraint::Length(7),
+            Constraint::Length(8),
+            Constraint::Length(8),
+            Constraint::Length(16),
+            Constraint::Min(10),
+        ],
+    )
+    .header(header)
+    .row_highlight_style(Style::new().bg(Color::Rgb(50, 60, 50)).add_modifier(Modifier::BOLD));
+    let mut state = TableState::default().with_selected(Some(p.selected)).with_offset(p.scroll);
+    f.render_stateful_widget(table, table_area, &mut state);
+    p.scroll = state.offset();
+
+    let detail = match p.entry(p.selected) {
+        Some(e) => {
+            let c = &e.conf;
+            vec![
+                Line::from(vec![
+                    Span::styled(c.name.clone(), Style::new().add_modifier(Modifier::BOLD)),
+                    Span::styled(format!("  · {} · {} · v{}", e.repo.name, c.license(), c.version()), Style::new().fg(Color::DarkGray)),
+                ]),
+                Line::raw(c.description(crate::i18n::lang().code())),
+            ]
+        }
+        None => vec![Line::raw(t("search.none"))],
+    };
+    f.render_widget(Paragraph::new(detail).wrap(Wrap { trim: true }), details);
+
+    let keys_line = match &p.busy {
+        Some(b) => Line::styled(format!("⟳ {b}"), Style::new().fg(ACCENT)),
+        None => Line::styled(t("pkg.keys"), Style::new().fg(Color::DarkGray)),
+    };
+    f.render_widget(Paragraph::new(keys_line), keys);
+}
+
+/// (teclas, clave de traducción)
+const HELP: &[(&str, &str)] = &[
+    ("j k", "help.jk"),
+    ("w b  W B", "help.wb"),
+    ("{ }", "help.chapter"),
+    ("[[ ]]", "help.book"),
+    ("gg G  12G", "help.gg"),
+    ("^d ^u ^f ^b", "help.page"),
+    ("^e ^y", "help.scroll"),
+    ("H M L", "help.hml"),
+    ("zz zt zb", "help.zz"),
+    (":Jn 3:16  :16", "help.goto"),
+    ("/  ?  n N", "help.search"),
+    ("K", "help.k"),
+    ("s", "help.s"),
+    ("^w v  ^w h/l  ^w q  ^w o", "help.window"),
+    (":v MOD  gv", "help.version"),
+    ("m{a-z}  '{a-z}  ''", "help.marks"),
+    ("^o ^i", "help.jumps"),
+    ("gp", "help.gp"),
+    (":strong G26", "help.strong"),
+    (":set strongs", "help.set"),
+    ("q  :q", "help.q"),
+];
+
+fn draw_help(f: &mut Frame, scroll: &mut usize, area: Rect) {
+    let rect = centered(area, 70, 85);
+    f.render_widget(Clear, rect);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(Color::Cyan))
+        .title(Span::styled(format!(" {} ", t("help.title")), Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)));
+    let inner = block.inner(rect);
+    let lines: Vec<Line> = HELP
+        .iter()
+        .map(|(k, d)| {
+            Line::from(vec![
+                Span::styled(format!("  {k:<28}"), Style::new().fg(ACCENT)),
+                Span::raw(t(d)),
+            ])
+        })
+        .chain([Line::raw(""), Line::styled(format!("  {}", tf("help.close", &[])), Style::new().fg(Color::DarkGray))])
+        .collect();
+    *scroll = (*scroll).min(lines.len().saturating_sub(inner.height as usize));
+    f.render_widget(Paragraph::new(lines).scroll((*scroll as u16, 0)).block(block), rect);
+}

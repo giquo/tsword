@@ -356,6 +356,22 @@ pub fn to_plain(spans: &[Span], strongs: bool) -> String {
     out.trim().to_string()
 }
 
+/// Quita espacios al inicio y final de cada línea y deja como mucho una
+/// línea en blanco seguida.
+pub fn tidy(s: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for line in s.lines().map(str::trim) {
+        if line.is_empty() && out.last().is_none_or(|l| l.is_empty()) {
+            continue;
+        }
+        out.push(line);
+    }
+    while out.last().is_some_and(|l| l.is_empty()) {
+        out.pop();
+    }
+    out.join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
