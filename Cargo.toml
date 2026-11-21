@@ -1,6 +1,6 @@
 [package]
 name = "console-word"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2024"
 description = "Una Biblia para la terminal, con traducciones libres y números Strong"
 license = "GPL-3.0-or-later"
