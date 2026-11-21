@@ -1,13 +1,14 @@
 //! Dibujo de la TUI.
 
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Cell, Clear, Paragraph, Row, Table, TableState, Wrap};
 use ratatui::Frame;
 use unicode_width::UnicodeWidthStr;
 
-use super::app::{Align, App, Mode, Overlay};
+use super::app::{Align, App, Mode, Overlay, Side};
+use super::finder::{self, Finder, Hit};
 use super::packages::Packages;
 use super::text::{self, Theme};
 use crate::i18n::{t, tf};
@@ -20,24 +21,30 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     let [main, status, cmdline] =
         Layout::vertical([Constraint::Min(3), Constraint::Length(1), Constraint::Length(1)]).areas(f.area());
 
-    let (reader, strong) = if app.strong.is_some() {
-        let w = (main.width * 2 / 5).clamp(30.min(main.width), 60);
-        let [r, s] = Layout::horizontal([Constraint::Min(20), Constraint::Length(w)]).areas(main);
-        (r, Some(s))
-    } else {
-        (main, None)
-    };
+    // Cuatro columnas: libros | capítulos | lectura | diccionario.
+    let books_w = side_books_width(app);
+    let dict_w = (main.width / 4).clamp(24.min(main.width), 50);
+    let [books, chapters, reader, dict] = Layout::horizontal([
+        Constraint::Length(books_w),
+        Constraint::Length(8),
+        Constraint::Min(20),
+        Constraint::Length(dict_w),
+    ])
+    .areas(main);
 
-    draw_panes(f, app, reader);
-    if let Some(area) = strong {
-        draw_strong(f, app, area);
+    if !app.panes.is_empty() {
+        draw_books(f, app, books);
+        draw_chapters(f, app, chapters);
     }
+    draw_panes(f, app, reader);
+    draw_strong(f, app, dict);
     draw_status(f, app, status);
     draw_cmdline(f, app, cmdline);
 
     match &mut app.overlay {
         Overlay::Packages(p) => draw_packages(f, p, main),
         Overlay::Help { scroll } => draw_help(f, scroll, main),
+        Overlay::Finder(fd) => draw_finder(f, fd, main),
         Overlay::None => {}
     }
 }
@@ -54,17 +61,19 @@ fn draw_panes(f: &mut Frame, app: &mut App, area: Rect) {
     let areas = Layout::horizontal((0..n).map(|_| Constraint::Ratio(1, n))).split(area);
     let theme = Theme::default();
     for (i, &rect) in areas.iter().enumerate() {
-        let focused = i == app.focus && !app.strong_focus;
+        let focused = i == app.focus && !app.strong_focus && app.side.is_none();
         let pos = app.pane_pos(i);
         let pane = &app.panes[i];
-        let book = books::display_name(pane.bible.book(pos));
-        let title = format!(" {} · {} {} ", pane.bible.name(), book, pos.chapter);
         let border = if focused { Style::new().fg(ACCENT) } else { Style::new().fg(Color::DarkGray) };
+        let text_style = if focused { border.add_modifier(Modifier::BOLD) } else { border };
+
+        // Cada panel va en su propio recuadro, con la versión en el título.
+        let title = format!(" {} · {} {} ", pane.bible.name(), books::display_name(pane.bible.book(pos)), pos.chapter);
         let block = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(border)
-            .title(Span::styled(title, if focused { border.add_modifier(Modifier::BOLD) } else { border }));
-        let inner = block.inner(rect);
+            .title(Span::styled(title, text_style));
+        let inner = block.inner(rect).inner(Margin::new(1, 0));
         f.render_widget(block, rect);
 
         let height = inner.height as usize;
@@ -114,8 +123,80 @@ fn draw_panes(f: &mut Frame, app: &mut App, area: Rect) {
     app.align = None;
 }
 
+/// Ancho de la columna de libros: el nombre más largo más el borde.
+fn side_books_width(app: &App) -> u16 {
+    let Some(p) = app.panes.first() else { return 0 };
+    let w = p.bible.sys.books.iter().map(|b| books::display_name(b).width()).max().unwrap_or(10);
+    (w as u16 + 4).min(24)
+}
+
+/// Lista con borde y la fila `sel` resaltada, desplazada para que se vea.
+fn draw_list(f: &mut Frame, area: Rect, title: &str, items: Vec<String>, sel: usize, current: Option<usize>, focused: bool) {
+    let border = if focused { Style::new().fg(ACCENT) } else { Style::new().fg(Color::DarkGray) };
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(border)
+        .title(Span::styled(format!(" {title} "), border.add_modifier(Modifier::BOLD)));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let height = inner.height as usize;
+    if height == 0 {
+        return;
+    }
+    let top = sel.saturating_sub(height / 2).min(items.len().saturating_sub(height));
+    let lines: Vec<Line> = items
+        .into_iter()
+        .enumerate()
+        .skip(top)
+        .take(height)
+        .map(|(i, name)| {
+            let mut style = Style::new();
+            if Some(i) == current {
+                style = style.fg(ACCENT).add_modifier(Modifier::BOLD);
+            }
+            if i == sel {
+                style = style.bg(if focused { Color::Rgb(68, 76, 92) } else { Color::Rgb(30, 34, 42) });
+            }
+            Line::styled(format!(" {name:<w$}", w = inner.width.saturating_sub(1) as usize), style)
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
+fn draw_books(f: &mut Frame, app: &App, area: Rect) {
+    let Some(p) = app.panes.first() else { return };
+    let focused = app.side.is_some();
+    let names = p.bible.sys.books.iter().map(books::display_name).collect();
+    let sel = if focused { app.side_book } else { app.pos.book };
+    draw_list(f, area, &t("side.books"), names, sel, Some(app.pos.book), app.side == Some(Side::Books));
+}
+
+fn draw_chapters(f: &mut Frame, app: &App, area: Rect) {
+    let focused = app.side.is_some();
+    let (book, sel) = if focused { (app.side_book, app.side_chapter) } else { (app.pos.book, app.pos.chapter) };
+    let n = if focused {
+        app.side_chapters()
+    } else {
+        app.panes.first().map(|p| p.bible.book(app.pos).chapters()).unwrap_or(1)
+    };
+    let items = (1..=n).map(|c| c.to_string()).collect();
+    let current = (book == app.pos.book).then(|| app.pos.chapter as usize - 1);
+    draw_list(f, area, &t("side.chapters"), items, sel as usize - 1, current, app.side == Some(Side::Chapters));
+}
+
 fn draw_strong(f: &mut Frame, app: &mut App, area: Rect) {
-    let Some(view) = &mut app.strong else { return };
+    let Some(view) = &mut app.strong else {
+        let block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(Style::new().fg(Color::DarkGray))
+            .title(Span::styled(format!(" {} ", t("side.dict")), Style::new().fg(Color::DarkGray).add_modifier(Modifier::BOLD)));
+        let p = Paragraph::new(vec![Line::raw(""), Line::styled(t("side.dict_empty"), Style::new().fg(Color::DarkGray))])
+            .wrap(Wrap { trim: true })
+            .centered()
+            .block(block);
+        f.render_widget(p, area);
+        return;
+    };
     let focused = app.strong_focus;
     let border = if focused { Style::new().fg(ACCENT) } else { Style::new().fg(Color::DarkGray) };
     let block = Block::bordered()
@@ -147,7 +228,10 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         (Mode::Search { .. }, _) => (t("mode.search"), Color::Magenta),
         (_, Overlay::Packages(_)) => (t("mode.packages"), Color::Green),
         (_, Overlay::Help { .. }) => (t("mode.help"), Color::Cyan),
+        (_, Overlay::Finder(_)) => (t("mode.finder"), Color::Magenta),
         _ if app.strong_focus => ("STRONG".to_string(), Color::Yellow),
+        _ if app.side == Some(Side::Books) => (t("mode.books"), Color::Cyan),
+        _ if app.side == Some(Side::Chapters) => (t("mode.chapters"), Color::Cyan),
         _ => (t("mode.normal"), ACCENT),
     };
     let mut left = vec![
@@ -314,6 +398,7 @@ const HELP: &[(&str, &str)] = &[
     ("zz zt zb", "help.zz"),
     (":Jn 3:16  :16", "help.goto"),
     ("/  ?  n N", "help.search"),
+    (":find TEXTO", "help.find"),
     ("K", "help.k"),
     ("s", "help.s"),
     ("^w v  ^w h/l  ^w q  ^w o", "help.window"),
@@ -325,6 +410,117 @@ const HELP: &[(&str, &str)] = &[
     (":set strongs", "help.set"),
     ("q  :q", "help.q"),
 ];
+
+/// Resultados de `:find`: consulta, estado y una línea por versículo, con
+/// las coincidencias en otro color y en negrilla.
+fn draw_finder(f: &mut Frame, fd: &mut Finder, area: Rect) {
+    let rect = centered(area, 90, 85);
+    f.render_widget(Clear, rect);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(Color::Magenta))
+        .title(Span::styled(
+            format!(" {} ", t("finder.title")),
+            Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD),
+        ));
+    let inner = block.inner(rect);
+    f.render_widget(block, rect);
+    let [qline, status, list] =
+        Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(1)]).areas(inner);
+
+    f.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled("/ ", Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD)),
+            Span::raw(fd.query.clone()),
+        ])),
+        qline,
+    );
+    if fd.typing {
+        f.set_cursor_position((qline.x + 2 + fd.query.width() as u16, qline.y));
+    }
+
+    let status_text = if !fd.searched {
+        t("finder.start")
+    } else if fd.hits.is_empty() {
+        tf("finder.none", &[("text", &fd.query)])
+    } else {
+        let mut s = tf("finder.count", &[("n", &fd.hits.len())]);
+        if fd.truncated {
+            s.push_str(&format!("  {}", tf("finder.truncated", &[("n", &finder::LIMIT)])));
+        }
+        s.push_str(&format!("  ·  {}", t("finder.hint")));
+        s
+    };
+    f.render_widget(Paragraph::new(Line::styled(status_text, Style::new().fg(Color::DarkGray))), status);
+
+    let h = list.height as usize;
+    if fd.selected < fd.scroll {
+        fd.scroll = fd.selected;
+    }
+    if h > 0 && fd.selected >= fd.scroll + h {
+        fd.scroll = fd.selected + 1 - h;
+    }
+    let label_w = fd.hits.iter().map(|h| h.label.width()).max().unwrap_or(0);
+    let avail = (list.width as usize).saturating_sub(label_w + 2).max(10);
+    let lines: Vec<Line> = fd
+        .hits
+        .iter()
+        .enumerate()
+        .skip(fd.scroll)
+        .take(h)
+        .map(|(i, hit)| {
+            let line = finder_line(hit, label_w, avail);
+            if i == fd.selected {
+                line.style(Style::new().bg(Color::Rgb(40, 44, 54)))
+            } else {
+                line
+            }
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), list);
+}
+
+/// Una línea de resultado: referencia y un trozo del versículo alrededor de
+/// la primera coincidencia.
+fn finder_line(hit: &Hit, label_w: usize, avail: usize) -> Line<'static> {
+    let chars: Vec<char> = hit.plain.chars().collect();
+    let first = hit.marks.first().map(|m| m.0).unwrap_or(0);
+    let mut start = first.saturating_sub(avail / 3);
+    let mut end = (start + avail).min(chars.len());
+    if end == chars.len() && end > avail {
+        start = end - avail;
+    }
+    end = end.min(chars.len());
+    let lead = start > 0;
+    let trail = end < chars.len();
+    let (cs, ce) = (start + lead as usize, end - trail as usize);
+
+    let hl = Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD);
+    let mut spans = vec![Span::styled(
+        format!("{}{}  ", hit.label, " ".repeat(label_w - hit.label.width())),
+        Style::new().fg(ACCENT),
+    )];
+    if lead {
+        spans.push(Span::styled("…", Style::new().fg(Color::DarkGray)));
+    }
+    let mut buf = String::new();
+    let mut cur = false;
+    for i in cs..ce {
+        let marked = hit.marks.iter().any(|&(a, b)| i >= a && i < b);
+        if marked != cur && !buf.is_empty() {
+            spans.push(Span::styled(std::mem::take(&mut buf), if cur { hl } else { Style::new() }));
+        }
+        cur = marked;
+        buf.push(chars[i]);
+    }
+    if !buf.is_empty() {
+        spans.push(Span::styled(buf, if cur { hl } else { Style::new() }));
+    }
+    if trail {
+        spans.push(Span::styled("…", Style::new().fg(Color::DarkGray)));
+    }
+    Line::from(spans)
+}
 
 fn draw_help(f: &mut Frame, scroll: &mut usize, area: Rect) {
     let rect = centered(area, 70, 85);

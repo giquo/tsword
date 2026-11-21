@@ -75,19 +75,17 @@ Las referencias aceptan nombres en español e inglés, abreviaturas, sin importa
 `console-word` sin argumentos abre la TUI, hecha con `ratatui`. Recuerda las versiones abiertas, la posición, los marcadores y si se muestran los Strong (en `<datos>/state.txt`). Si no hay ninguna Biblia instalada, abre el gestor de paquetes.
 
 ```
-┌ SpaRV1909 · Juan 3 ──────────────────────────────┬ Strong G26 ─────────────┐
-│ 14 Y como Moisés levantó la serpiente en el      │ ἀγάπη  agape            │
-│    desierto, así es necesario que el Hijo del    │                         │
-│    hombre sea levantado;                         │ from 25; love, i.e.     │
-│ 15 Para que todo aquel que en él creyere, no se  │ affection or            │
-│    pierda, sino que tenga vida eterna.           │ benevolence...          │
-│▌16 Porque de tal manera amó Dios al mundo, que   │                         │
-│    ha dado á su Hijo unigénito...                │ KJV: charity, love      │
-│ 17 Porque no envió Dios á su Hijo al mundo...    │                         │
-├──────────────────────────────────────────────────┴─────────────────────────┤
-│ NORMAL  Juan 3:16                                    [S]trong  RV1909  es │
-└────────────────────────────────────────────────────────────────────────────┘
+╭ Libros ──────╮╭ Cap. ╮╭ SpaRV1909 · Juan 3 ─────────────────╮╭ Diccionario ─────────╮
+│ Lucas        ││ 2    ││   14 Y como Moisés levantó la      ││ ἀγάπη  agape         │
+│ Juan         ││ 3    ││      serpiente en el desierto...   ││                      │
+│ Hechos       ││ 4    ││ ▌ 16 Porque de tal manera amó Dios ││ from 25; love, i.e.  │
+│ Romanos      ││ 5    ││      al mundo, que ha dado á su    ││ affection or         │
+│ ...          ││ ...  ││      Hijo unigénito...             ││ benevolence...       │
+╰──────────────╯╰──────╯╰────────────────────────────────────╯╰──────────────────────╯
+ NORMAL  Juan 3:16  SpaRV1909                                         Strong ✓  es
 ```
+
+Cuatro columnas: libros, capítulos, lectura y diccionario Strong (siempre visible; `K` lo llena). Cada panel de lectura va en su propio recuadro con la versión en el título; `Ctrl-w v` añade otro al lado.
 
 ### Keymap (vim motions)
 
@@ -104,10 +102,12 @@ Las referencias aceptan nombres en español e inglés, abreviaturas, sin importa
 | `Ctrl-d` / `Ctrl-u`, `Ctrl-f` / `Ctrl-b`, `Ctrl-e` / `Ctrl-y` | media página / página / una línea |
 | `zz` / `zt` / `zb` | centrar / arriba / abajo |
 | `/` `?` | buscar en toda la Biblia, sin importar tildes (`n` / `N` para siguiente / anterior) |
+| `:find TEXTO` | lista todas las ocurrencias de una palabra o frase en la Biblia, con las coincidencias en negrilla y otro color; `Enter` va al versículo, `/` busca otra cosa, `Esc` cierra |
 | `K` | diccionario Strong de la palabra bajo el cursor (la primera con Strong, si no hay cursor) |
 | `s` | mostrar / ocultar números Strong |
 | `Ctrl-w v` | abrir otra versión en paralelo (siguen el mismo versículo) |
-| `Ctrl-w h` / `l` / `w` | moverse entre paneles y el panel Strong (con foco: `j`/`k` desplazan) |
+| `Ctrl-w h` / `l` / `w` | moverse entre las columnas de libros y capítulos, los paneles y el panel Strong (con foco: `j`/`k` desplazan) |
+| en Libros / Capítulos | `j`/`k` mover, `gg`/`G` (`5G`), `Enter` o `l` elegir (libro → capítulos → lectura), `h` volver, `Esc` salir |
 | `Ctrl-w q` / `Ctrl-w o` | cerrar este panel / dejar solo este |
 | `gv` | pasar a la siguiente versión instalada |
 | `m{a-z}` / `'{a-z}` / `''` | poner marcador / ir al marcador / volver al salto anterior |
