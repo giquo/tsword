@@ -31,6 +31,9 @@ pub const REPOS: &[Repo] = &[
     Repo { name: "Lockman Foundation", base: "https://crosswire.org/ftpmirror/pub/sword/lockmanraw" },
 ];
 
+/// Origen de los módulos instalados a mano (sin catálogo), para el gestor.
+pub const LOCAL: Repo = Repo { name: "Local", base: "" };
+
 pub fn find_repo(name: &str) -> Option<&'static Repo> {
     let n = name.to_lowercase();
     REPOS
