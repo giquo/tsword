@@ -16,6 +16,8 @@ pub struct Saved {
     pub free: BTreeMap<usize, String>,
     pub strongs: bool,
     pub marks: BTreeMap<char, String>,
+    /// Clave del tema de colores.
+    pub theme: Option<String>,
 }
 
 fn path() -> std::path::PathBuf {
@@ -32,6 +34,7 @@ pub fn load() -> Saved {
             "modules" => s.modules = v.split(',').map(str::to_string).filter(|m| !m.is_empty()).collect(),
             "pos" => s.pos = Some(v),
             "strongs" => s.strongs = v == "1",
+            "theme" => s.theme = Some(v),
             k => {
                 if let Some(i) = k.strip_prefix("free.").and_then(|i| i.parse().ok()) {
                     s.free.insert(i, v);
@@ -54,6 +57,9 @@ pub fn save(s: &Saved) {
         out.push_str(&format!("free.{i}={p}\n"));
     }
     out.push_str(&format!("strongs={}\n", u8::from(s.strongs)));
+    if let Some(t) = &s.theme {
+        out.push_str(&format!("theme={t}\n"));
+    }
     for (c, p) in &s.marks {
         out.push_str(&format!("mark.{c}={p}\n"));
     }

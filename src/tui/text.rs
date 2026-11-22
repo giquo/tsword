@@ -1,7 +1,7 @@
 //! Partir un versículo en palabras y acomodarlas en líneas del ancho del
 //! panel, con el cursor de palabra y los números Strong.
 
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
@@ -123,18 +123,7 @@ pub struct Theme {
 
 impl Default for Theme {
     fn default() -> Self {
-        Theme {
-            text: Style::new(),
-            jesus: Style::new().fg(Color::Red),
-            added: Style::new().add_modifier(Modifier::ITALIC),
-            heading: Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
-            strong: Style::new().fg(Color::Yellow).add_modifier(Modifier::DIM),
-            number: Style::new().fg(Color::DarkGray),
-            number_current: Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-            verse: Style::new().bg(Color::Rgb(40, 44, 56)),
-            cursor: Style::new().bg(Color::Rgb(68, 76, 92)),
-            selection: Style::new().bg(Color::Rgb(58, 52, 86)),
-        }
+        super::theme::THEMES[0].text()
     }
 }
 

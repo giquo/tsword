@@ -10,12 +10,13 @@ use super::packages::{Outcome, Packages};
 use super::split::{self, Dir, Node};
 use super::state;
 use super::text;
+use super::theme;
 use crate::i18n::{self, t, tf};
 use crate::paths;
 use crate::repo;
 use crate::sword::bible::{Bible, Pos, Verse};
 use crate::sword::books::{self, BookError, RefError};
-use crate::sword::conf::{Conf, Kind};
+use crate::sword::conf::{Conf, Kind, Markup};
 use crate::sword::lexicon::{self, Lexicon};
 use crate::sword::markup;
 use crate::sword::text::Error as TextError;
@@ -46,6 +47,22 @@ pub enum Overlay {
     Packages(Box<Packages>),
     Help { scroll: usize },
     Finder(Box<Finder>),
+    Themes(Box<ThemePicker>),
+}
+
+/// Jeremías 9:23 (RV1909), para la vista previa si la versión abierta no
+/// tiene el Antiguo Testamento.
+const JER_9_23: &str = "Así dijo Jehová: No se alabe el sabio en su sabiduría, ni en su valentía se alabe el valiente, ni el rico se alabe en sus riquezas.";
+
+/// El cuadro de temas: el tema marcado (que se ve a la derecha) y el
+/// versículo de muestra.
+pub struct ThemePicker {
+    pub selected: usize,
+    pub sample: Vec<Verse>,
+    /// Título del panel de muestra (versión, libro y capítulo) y
+    /// referencia para la barra de estado.
+    pub label: String,
+    pub reference: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -164,6 +181,9 @@ fn parse_in(b: &Bible, key: &str) -> Option<Pos> {
 impl App {
     pub fn new() -> App {
         let saved = state::load();
+        if let Some(i) = saved.theme.as_deref().and_then(theme::find) {
+            theme::set(i);
+        }
         let mut app = App {
             panes: Vec::new(),
             layout: Node::default(),
@@ -248,6 +268,7 @@ impl App {
             free: (0..self.panes.len()).filter(|&i| !self.panes[i].linked).map(|i| (i, key(i))).collect(),
             strongs: self.show_strongs,
             marks: self.marks.clone(),
+            theme: Some(theme::current().key.to_string()),
         });
     }
 
@@ -835,6 +856,15 @@ impl App {
             }
             "pkg" | "packages" | "paquetes" => self.open_packages(),
             "help" | "h" | "ayuda" => self.overlay = Overlay::Help { scroll: 0 },
+            "theme" | "tema" | "colorscheme" | "colo" => {
+                if arg.is_empty() {
+                    self.open_themes();
+                } else if let Some(i) = theme::find(arg) {
+                    self.set_theme(i);
+                } else {
+                    self.message = Some((tf("theme.unknown", &[("name", &arg)]), true));
+                }
+            }
             "find" | "fi" | "buscar" => self.open_finder(arg),
             "noh" | "nohlsearch" => self.message = None,
             "lang" => match i18n::Lang::parse(arg) {
@@ -967,6 +997,31 @@ impl App {
         self.pos = new_pos;
         self.focus = 0;
         self.load();
+    }
+
+    /// Abre el cuadro de temas con Jeremías 9:23 de la versión del panel
+    /// con foco como muestra.
+    fn open_themes(&mut self) {
+        let from_bible = self.main().and_then(|b| {
+            let book = b.sys.books.iter().position(|d| d.osis == "Jer")?;
+            let spans = b.verse(Pos { book, chapter: 9, verse: 23 }).ok().flatten().filter(|s| !s.is_empty())?;
+            let name = books::display_name(&b.sys.books[book]);
+            Some((spans, format!(" {} · {name} 9 ", b.name()), format!("{name} 9:23")))
+        });
+        let (spans, label, reference) = from_bible.unwrap_or_else(|| {
+            (markup::render(JER_9_23, Markup::Plain), " RV1909 · Jeremías 9 ".into(), "Jeremías 9:23".into())
+        });
+        self.overlay = Overlay::Themes(Box::new(ThemePicker {
+            selected: theme::index(),
+            sample: vec![Verse { num: 23, spans }],
+            label,
+            reference,
+        }));
+    }
+
+    fn set_theme(&mut self, i: usize) {
+        theme::set(i);
+        self.message = Some((tf("theme.applied", &[("name", &theme::current().name())]), false));
     }
 
     fn open_packages(&mut self) {
@@ -1130,6 +1185,23 @@ impl App {
                     KeyCode::Char('k') | KeyCode::Up => *scroll = scroll.saturating_sub(1),
                     KeyCode::Char('g') => *scroll = 0,
                     _ => self.overlay = Overlay::None,
+                }
+                return;
+            }
+            Overlay::Themes(p) => {
+                let n = theme::THEMES.len();
+                match key.code {
+                    KeyCode::Char('j') | KeyCode::Down | KeyCode::Tab => p.selected = (p.selected + 1) % n,
+                    KeyCode::Char('k') | KeyCode::Up | KeyCode::BackTab => p.selected = (p.selected + n - 1) % n,
+                    KeyCode::Char('g') | KeyCode::Home => p.selected = 0,
+                    KeyCode::Char('G') | KeyCode::End => p.selected = n - 1,
+                    KeyCode::Enter => {
+                        let i = p.selected;
+                        self.overlay = Overlay::None;
+                        self.set_theme(i);
+                    }
+                    KeyCode::Esc | KeyCode::Char('q') => self.overlay = Overlay::None,
+                    _ => {}
                 }
                 return;
             }

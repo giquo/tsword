@@ -7,6 +7,7 @@ mod packages;
 mod split;
 mod state;
 mod text;
+mod theme;
 mod ui;
 
 use std::io;

@@ -72,7 +72,7 @@ Las referencias aceptan nombres en español e inglés, abreviaturas, sin importa
 
 ## TUI (etapa 2, ya funciona)
 
-`console-word` sin argumentos abre la TUI, hecha con `ratatui`. Recuerda las versiones abiertas, la posición, los marcadores y si se muestran los Strong (en `<datos>/state.txt`). Si no hay ninguna Biblia instalada, abre el gestor de paquetes.
+`console-word` sin argumentos abre la TUI, hecha con `ratatui`. Recuerda las versiones abiertas, la posición, los marcadores, el tema y si se muestran los Strong (en `<datos>/state.txt`). Si no hay ninguna Biblia instalada, abre el gestor de paquetes.
 
 ```
 ╭ Libros ──────╮╭ Cap. ╮╭ SpaRV1909 · Juan 3 ─────────────────╮╭ Diccionario ─────────╮
@@ -85,7 +85,7 @@ Las referencias aceptan nombres en español e inglés, abreviaturas, sin importa
  NORMAL  Juan 3:16  SpaRV1909                                         Strong ✓  es
 ```
 
-Cuatro columnas: libros, capítulos, lectura y diccionario Strong (siempre visible; `K` lo llena). Cada panel de lectura va en su propio recuadro con la versión en el título; `Ctrl-w v` añade otro al lado y `Ctrl-w s` debajo.
+Cuatro columnas: libros, capítulos, lectura y diccionario Strong (siempre visible; `K` lo llena). Los paneles no llevan borde: cada uno tiene un fondo algo más claro que el de la pantalla, que asoma entre ellos; el colorido sale del tema (`:tema`). Cada panel de lectura lleva la versión en el título; `Ctrl-w v` añade otro al lado y `Ctrl-w s` debajo.
 
 ### Keymap (vim motions)
 
@@ -129,6 +129,7 @@ Cuatro columnas: libros, capítulos, lectura y diccionario Strong (siempre visib
 | `:strong G26` | buscar un número Strong |
 | `:set strongs`, `:set nostrongs`, `:set strongs!` | mostrar / ocultar / alternar los Strong |
 | `:pkg` | gestor de paquetes |
+| `:tema`, `:tema NOMBRE` | cuadro de temas con vista previa (Jeremías 9:23) / poner un tema directo: Noche, Bosque, Océano, Vino, Sepia, Carbón (también `:colo`) |
 | `:q` | salir |
 
 ### Gestor de paquetes (`gp`)

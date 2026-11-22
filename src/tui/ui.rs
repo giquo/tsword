@@ -7,21 +7,14 @@ use ratatui::widgets::{Block, Cell, Clear, Paragraph, Row, Table, TableState, Wr
 use ratatui::Frame;
 use unicode_width::UnicodeWidthStr;
 
-use super::app::{Align, App, Mode, Overlay, Side};
+use super::app::{Align, App, Mode, Overlay, Side, ThemePicker};
 use super::finder::{self, Finder, Hit};
 use super::packages::Packages;
-use super::text::{self, Theme};
+use super::text;
+use super::theme::{self, Palette};
 use crate::i18n::{t, tf};
 use crate::sword::books;
 
-const ACCENT: Color = Color::Yellow;
-/// Fondo de la pantalla, que asoma entre los paneles.
-const BASE_BG: Color = Color::Rgb(16, 17, 21);
-/// Fondo de cada panel, y del que tiene el foco.
-const PANEL_BG: Color = Color::Rgb(26, 28, 35);
-const PANEL_FOCUS_BG: Color = Color::Rgb(31, 34, 42);
-/// Fondo de las ventanas flotantes (paquetes, ayuda, :find).
-const OVERLAY_BG: Color = Color::Rgb(38, 41, 51);
 const SCROLLOFF: usize = 2;
 /// Ancho desde el que se ven las cuatro columnas.
 const WIDE: u16 = 110;
@@ -31,7 +24,7 @@ const MEDIUM: u16 = 72;
 pub fn draw(f: &mut Frame, app: &mut App) {
     let [main, status, cmdline] =
         Layout::vertical([Constraint::Min(3), Constraint::Length(1), Constraint::Length(1)]).areas(f.area());
-    f.render_widget(Block::new().style(Style::new().bg(BASE_BG)), f.area());
+    f.render_widget(Block::new().style(Style::new().bg(theme::current().base).fg(theme::current().fg)), f.area());
 
     // Cuatro columnas: libros | capítulos | lectura | diccionario. En
     // pantallas estrechas se ocultan las que sobran: libros y capítulos
@@ -80,13 +73,14 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         Overlay::Packages(p) => draw_packages(f, p, main),
         Overlay::Help { scroll } => draw_help(f, scroll, main),
         Overlay::Finder(fd) => draw_finder(f, fd, main),
+        Overlay::Themes(p) => draw_themes(f, p, app.show_strongs, main),
         Overlay::None => {}
     }
 }
 
 /// Título de un panel: amarillo con el foco, gris sin él.
 fn title(text: String, focused: bool) -> Span<'static> {
-    let color = if focused { ACCENT } else { Color::DarkGray };
+    let color = if focused { theme::current().accent } else { theme::current().dim };
     Span::styled(text, Style::new().fg(color).add_modifier(Modifier::BOLD))
 }
 
@@ -95,6 +89,11 @@ fn title(text: String, focused: bool) -> Span<'static> {
 /// (dentro de `bounds`), deja una celda libre para que se vea el fondo de
 /// la pantalla entre los dos. Devuelve el área para el contenido.
 fn panel(f: &mut Frame, rect: Rect, bounds: Rect, title: Span, bg: Color) -> Rect {
+    panel_in(f, theme::current(), rect, bounds, title, bg)
+}
+
+/// [`panel`] con los colores de `pal` (la vista previa de los temas).
+fn panel_in(f: &mut Frame, pal: &Palette, rect: Rect, bounds: Rect, title: Span, bg: Color) -> Rect {
     let mut r = rect;
     if r.right() < bounds.right() && r.width > 1 {
         r.width -= 1;
@@ -102,7 +101,7 @@ fn panel(f: &mut Frame, rect: Rect, bounds: Rect, title: Span, bg: Color) -> Rec
     if r.bottom() < bounds.bottom() && r.height > 1 {
         r.height -= 1;
     }
-    f.render_widget(Block::new().style(Style::new().bg(bg)), r);
+    f.render_widget(Block::new().style(Style::new().bg(bg).fg(pal.fg)), r);
     if r.height == 0 {
         return r;
     }
@@ -112,19 +111,19 @@ fn panel(f: &mut Frame, rect: Rect, bounds: Rect, title: Span, bg: Color) -> Rec
 }
 
 fn panel_bg(focused: bool) -> Color {
-    if focused { PANEL_FOCUS_BG } else { PANEL_BG }
+    if focused { theme::current().panel_focus } else { theme::current().panel }
 }
 
 fn draw_panes(f: &mut Frame, app: &mut App, area: Rect, bounds: Rect) {
     if app.panes.is_empty() {
-        let inner = panel(f, area, bounds, title(" The Console Word ".into(), false), PANEL_BG);
+        let inner = panel(f, area, bounds, title(" The Console Word ".into(), false), theme::current().panel);
         let p = Paragraph::new(vec![Line::raw(""), Line::raw(t("tui.install_first"))]).centered();
         f.render_widget(p, inner);
         return;
     }
     let areas = app.layout.rects(area, app.panes.len());
     app.pane_rects = areas.clone();
-    let theme = Theme::default();
+    let theme = theme::current().text();
     for (i, &rect) in areas.iter().enumerate() {
         let focused = i == app.focus && !app.strong_focus && app.side.is_none();
         let pos = app.pane_pos(i);
@@ -139,7 +138,7 @@ fn draw_panes(f: &mut Frame, app: &mut App, area: Rect, bounds: Rect) {
 
         let height = inner.height as usize;
         if pane.verses.is_empty() {
-            let p = Paragraph::new(vec![Line::raw(""), Line::styled(t("tui.no_text"), Style::new().fg(Color::DarkGray))])
+            let p = Paragraph::new(vec![Line::raw(""), Line::styled(t("tui.no_text"), Style::new().fg(theme::current().dim))])
                 .centered();
             f.render_widget(p, inner);
             continue;
@@ -208,10 +207,10 @@ fn draw_list(f: &mut Frame, area: Rect, bounds: Rect, name: &str, items: Vec<Str
         .map(|(i, name)| {
             let mut style = Style::new();
             if Some(i) == current {
-                style = style.fg(ACCENT).add_modifier(Modifier::BOLD);
+                style = style.fg(theme::current().accent).add_modifier(Modifier::BOLD);
             }
             if i == sel {
-                style = style.bg(if focused { Color::Rgb(68, 76, 92) } else { Color::Rgb(42, 46, 57) });
+                style = style.bg(if focused { theme::current().sel } else { theme::current().sel_dim });
             }
             Line::styled(format!(" {name:<w$}", w = inner.width.saturating_sub(1) as usize), style)
         })
@@ -242,8 +241,8 @@ fn draw_chapters(f: &mut Frame, app: &App, area: Rect, bounds: Rect) {
 
 fn draw_strong(f: &mut Frame, app: &mut App, area: Rect, bounds: Rect) {
     let Some(view) = &mut app.strong else {
-        let inner = panel(f, area, bounds, title(format!(" {} ", t("side.dict")), false), PANEL_BG).inner(Margin::new(1, 0));
-        let p = Paragraph::new(vec![Line::raw(""), Line::styled(t("side.dict_empty"), Style::new().fg(Color::DarkGray))])
+        let inner = panel(f, area, bounds, title(format!(" {} ", t("side.dict")), false), theme::current().panel).inner(Margin::new(1, 0));
+        let p = Paragraph::new(vec![Line::raw(""), Line::styled(t("side.dict_empty"), Style::new().fg(theme::current().dim))])
             .wrap(Wrap { trim: true })
             .centered();
         f.render_widget(p, inner);
@@ -276,11 +275,12 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         (_, Overlay::Packages(_)) => (t("mode.packages"), Color::Green),
         (_, Overlay::Help { .. }) => (t("mode.help"), Color::Cyan),
         (_, Overlay::Finder(_)) => (t("mode.finder"), Color::Magenta),
+        (_, Overlay::Themes(_)) => (t("mode.themes"), theme::current().accent),
         _ if app.visual.is_some() => (t("mode.visual"), Color::Magenta),
         _ if app.strong_focus => ("STRONG".to_string(), Color::Yellow),
         _ if app.side == Some(Side::Books) => (t("mode.books"), Color::Cyan),
         _ if app.side == Some(Side::Chapters) => (t("mode.chapters"), Color::Cyan),
-        _ => (t("mode.normal"), ACCENT),
+        _ => (t("mode.normal"), theme::current().accent),
     };
     let mut left = vec![
         Span::styled(format!(" {mode} "), Style::new().fg(Color::Black).bg(color).add_modifier(Modifier::BOLD)),
@@ -289,11 +289,11 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     ];
     let names: Vec<String> = app.panes.iter().map(|p| p.bible.name().to_string()).collect();
     if !names.is_empty() {
-        left.push(Span::styled(format!("  {}", names.join(" │ ")), Style::new().fg(Color::DarkGray)));
+        left.push(Span::styled(format!("  {}", names.join(" │ ")), Style::new().fg(theme::current().dim)));
     }
     let strong = if app.show_strongs { "Strong ✓" } else { "Strong ✗" };
     let right = format!("{}  {}  {}  ", app.pending_label(), strong, crate::i18n::lang().code());
-    let bar = Style::new().bg(Color::Rgb(40, 40, 48));
+    let bar = Style::new().bg(theme::current().bar);
     f.render_widget(Paragraph::new(Line::from(left)).style(bar), area);
     f.render_widget(Paragraph::new(right).right_aligned().style(bar.fg(Color::Gray)), area);
 }
@@ -314,7 +314,7 @@ fn draw_cmdline(f: &mut Frame, app: &App, area: Rect) {
                 let style = if *err { Style::new().fg(Color::Red) } else { Style::new() };
                 f.render_widget(Paragraph::new(Span::styled(msg.clone(), style)), area);
             } else {
-                let hint = Span::styled(t("tui.hint"), Style::new().fg(Color::DarkGray));
+                let hint = Span::styled(t("tui.hint"), Style::new().fg(theme::current().dim));
                 f.render_widget(Paragraph::new(hint), area);
             }
         }
@@ -338,7 +338,7 @@ fn draw_packages(f: &mut Frame, p: &mut Packages, area: Rect) {
     let rect = centered(area, 94, 90);
     f.render_widget(Clear, rect);
     let head = Span::styled(format!(" {} ", t("pkg.title")), Style::new().fg(Color::Green).add_modifier(Modifier::BOLD));
-    let inner = panel(f, rect, rect, head, OVERLAY_BG).inner(Margin::new(1, 0));
+    let inner = panel(f, rect, rect, head, theme::current().overlay).inner(Margin::new(1, 0));
     let [filters, table_area, details, keys] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
@@ -349,15 +349,15 @@ fn draw_packages(f: &mut Frame, p: &mut Packages, area: Rect) {
 
     let filter_text = if p.typing { format!("{}▏", p.filter) } else { p.filter.clone() };
     let line = Line::from(vec![
-        Span::styled(format!("{}: ", t("pkg.type")), Style::new().fg(Color::DarkGray)),
+        Span::styled(format!("{}: ", t("pkg.type")), Style::new().fg(theme::current().dim)),
         Span::raw(p.kind.label()),
-        Span::styled(format!("   {}: ", t("col.strong")), Style::new().fg(Color::DarkGray)),
+        Span::styled(format!("   {}: ", t("col.strong")), Style::new().fg(theme::current().dim)),
         Span::raw(if p.only_strongs { t("pkg.strong_only") } else { t("pkg.all") }),
-        Span::styled(format!("   {}: ", t("pkg.filter")), Style::new().fg(Color::DarkGray)),
-        Span::styled(filter_text, if p.typing { Style::new().fg(ACCENT) } else { Style::new() }),
+        Span::styled(format!("   {}: ", t("pkg.filter")), Style::new().fg(theme::current().dim)),
+        Span::styled(filter_text, if p.typing { Style::new().fg(theme::current().accent) } else { Style::new() }),
         Span::styled(
             format!("   {}/{}", p.shown.len(), p.total()),
-            Style::new().fg(Color::DarkGray),
+            Style::new().fg(theme::current().dim),
         ),
     ]);
     f.render_widget(Paragraph::new(line), filters);
@@ -402,7 +402,7 @@ fn draw_packages(f: &mut Frame, p: &mut Packages, area: Rect) {
         ],
     )
     .header(header)
-    .row_highlight_style(Style::new().bg(Color::Rgb(52, 70, 56)).add_modifier(Modifier::BOLD));
+    .row_highlight_style(Style::new().bg(theme::current().sel).add_modifier(Modifier::BOLD));
     let mut state = TableState::default().with_selected(Some(p.selected)).with_offset(p.scroll);
     f.render_stateful_widget(table, table_area, &mut state);
     p.scroll = state.offset();
@@ -413,7 +413,7 @@ fn draw_packages(f: &mut Frame, p: &mut Packages, area: Rect) {
             vec![
                 Line::from(vec![
                     Span::styled(c.name.clone(), Style::new().add_modifier(Modifier::BOLD)),
-                    Span::styled(format!("  · {} · {} · v{}", e.repo.name, c.license(), c.version()), Style::new().fg(Color::DarkGray)),
+                    Span::styled(format!("  · {} · {} · v{}", e.repo.name, c.license(), c.version()), Style::new().fg(theme::current().dim)),
                 ]),
                 Line::raw(c.description(crate::i18n::lang().code())),
             ]
@@ -423,8 +423,8 @@ fn draw_packages(f: &mut Frame, p: &mut Packages, area: Rect) {
     f.render_widget(Paragraph::new(detail).wrap(Wrap { trim: true }), details);
 
     let keys_line = match &p.busy {
-        Some(b) => Line::styled(format!("⟳ {b}"), Style::new().fg(ACCENT)),
-        None => Line::styled(t("pkg.keys"), Style::new().fg(Color::DarkGray)),
+        Some(b) => Line::styled(format!("⟳ {b}"), Style::new().fg(theme::current().accent)),
+        None => Line::styled(t("pkg.keys"), Style::new().fg(theme::current().dim)),
     };
     f.render_widget(Paragraph::new(keys_line), keys);
 }
@@ -454,6 +454,7 @@ const HELP: &[(&str, &str)] = &[
     ("m{a-z}  '{a-z}  ''", "help.marks"),
     ("^o ^i", "help.jumps"),
     ("gp", "help.gp"),
+    (":tema  :tema NOMBRE", "help.theme"),
     (":strong G26", "help.strong"),
     (":set strongs", "help.set"),
     ("q  :q", "help.q"),
@@ -465,7 +466,7 @@ fn draw_finder(f: &mut Frame, fd: &mut Finder, area: Rect) {
     let rect = centered(area, 90, 85);
     f.render_widget(Clear, rect);
     let head = Span::styled(format!(" {} ", t("finder.title")), Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD));
-    let inner = panel(f, rect, rect, head, OVERLAY_BG).inner(Margin::new(1, 0));
+    let inner = panel(f, rect, rect, head, theme::current().overlay).inner(Margin::new(1, 0));
     let [qline, status, list] =
         Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(1)]).areas(inner);
 
@@ -492,7 +493,7 @@ fn draw_finder(f: &mut Frame, fd: &mut Finder, area: Rect) {
         s.push_str(&format!("  ·  {}", t("finder.hint")));
         s
     };
-    f.render_widget(Paragraph::new(Line::styled(status_text, Style::new().fg(Color::DarkGray))), status);
+    f.render_widget(Paragraph::new(Line::styled(status_text, Style::new().fg(theme::current().dim))), status);
 
     let h = list.height as usize;
     if fd.selected < fd.scroll {
@@ -512,7 +513,7 @@ fn draw_finder(f: &mut Frame, fd: &mut Finder, area: Rect) {
         .map(|(i, hit)| {
             let line = finder_line(hit, label_w, avail);
             if i == fd.selected {
-                line.style(Style::new().bg(Color::Rgb(58, 63, 78)))
+                line.style(Style::new().bg(theme::current().sel))
             } else {
                 line
             }
@@ -539,10 +540,10 @@ fn finder_line(hit: &Hit, label_w: usize, avail: usize) -> Line<'static> {
     let hl = Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD);
     let mut spans = vec![Span::styled(
         format!("{}{}  ", hit.label, " ".repeat(label_w - hit.label.width())),
-        Style::new().fg(ACCENT),
+        Style::new().fg(theme::current().accent),
     )];
     if lead {
-        spans.push(Span::styled("…", Style::new().fg(Color::DarkGray)));
+        spans.push(Span::styled("…", Style::new().fg(theme::current().dim)));
     }
     let mut buf = String::new();
     let mut cur = false;
@@ -558,7 +559,7 @@ fn finder_line(hit: &Hit, label_w: usize, avail: usize) -> Line<'static> {
         spans.push(Span::styled(buf, if cur { hl } else { Style::new() }));
     }
     if trail {
-        spans.push(Span::styled("…", Style::new().fg(Color::DarkGray)));
+        spans.push(Span::styled("…", Style::new().fg(theme::current().dim)));
     }
     Line::from(spans)
 }
@@ -567,17 +568,88 @@ fn draw_help(f: &mut Frame, scroll: &mut usize, area: Rect) {
     let rect = centered(area, 70, 85);
     f.render_widget(Clear, rect);
     let head = Span::styled(format!(" {} ", t("help.title")), Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD));
-    let inner = panel(f, rect, rect, head, OVERLAY_BG);
+    let inner = panel(f, rect, rect, head, theme::current().overlay);
     let lines: Vec<Line> = HELP
         .iter()
         .map(|(k, d)| {
             Line::from(vec![
-                Span::styled(format!("  {k:<28}"), Style::new().fg(ACCENT)),
+                Span::styled(format!("  {k:<28}"), Style::new().fg(theme::current().accent)),
                 Span::raw(t(d)),
             ])
         })
-        .chain([Line::raw(""), Line::styled(format!("  {}", tf("help.close", &[])), Style::new().fg(Color::DarkGray))])
+        .chain([Line::raw(""), Line::styled(format!("  {}", tf("help.close", &[])), Style::new().fg(theme::current().dim))])
         .collect();
     *scroll = (*scroll).min(lines.len().saturating_sub(inner.height as usize));
     f.render_widget(Paragraph::new(lines).scroll((*scroll as u16, 0)), inner);
+}
+
+/// Cuadro de temas: a la izquierda los nombres, cada uno con sus colores;
+/// a la derecha, sobre negro, cómo se ve Jeremías 9:23 con el tema marcado.
+fn draw_themes(f: &mut Frame, p: &ThemePicker, show_strongs: bool, area: Rect) {
+    let cur = theme::current();
+    let n = theme::THEMES.len() as u16;
+    let w = 86.min(area.width);
+    let h = (n * 2 + 5).max(14).min(area.height);
+    let rect = Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h };
+    f.render_widget(Clear, rect);
+    let head = Span::styled(format!(" {} ", t("theme.title")), Style::new().fg(cur.accent).add_modifier(Modifier::BOLD));
+    let inner = panel(f, rect, rect, head, cur.overlay).inner(Margin::new(1, 0));
+    let [body, keys] = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).areas(inner);
+    let [list, _, preview] =
+        Layout::horizontal([Constraint::Length(26), Constraint::Length(1), Constraint::Min(20)]).areas(body);
+
+    // Una fila por tema, separadas por una línea: el nombre con el acento
+    // del tema sobre su fondo de panel, y muestras de sus colores de texto.
+    for (i, pal) in theme::THEMES.iter().enumerate() {
+        let y = list.y + 1 + i as u16 * 2;
+        if y >= list.bottom() {
+            break;
+        }
+        let row = Rect { y, height: 1, ..list };
+        let sel = i == p.selected;
+        let mut name = Style::new().fg(pal.accent);
+        if sel {
+            name = name.add_modifier(Modifier::BOLD);
+        }
+        let line = Line::from(vec![
+            Span::styled(if sel { "▌ " } else { "  " }, Style::new().fg(pal.accent)),
+            Span::styled(pal.name(), name),
+            Span::styled(if i == theme::index() { " ✓" } else { "" }, Style::new().fg(pal.fg)),
+        ]);
+        let bg = Style::new().bg(if sel { pal.sel } else { pal.panel });
+        f.render_widget(Paragraph::new(line).style(bg), row);
+        let swatch = Line::from(
+            [pal.heading, pal.jesus, pal.strong, pal.dim]
+                .map(|c| Span::styled("● ", Style::new().fg(c)))
+                .to_vec(),
+        );
+        f.render_widget(Paragraph::new(swatch).right_aligned(), row);
+    }
+
+    draw_theme_preview(f, &theme::THEMES[p.selected], p, show_strongs, preview);
+    f.render_widget(Paragraph::new(Line::styled(t("theme.hint"), Style::new().fg(cur.dim))), keys);
+}
+
+/// Una pantalla en miniatura con los colores de `pal`: un panel con foco
+/// con el versículo de muestra y la barra de estado.
+fn draw_theme_preview(f: &mut Frame, pal: &Palette, p: &ThemePicker, show_strongs: bool, area: Rect) {
+    f.render_widget(Block::new().style(Style::new().bg(Color::Rgb(0, 0, 0))), area);
+    let screen = area.inner(Margin::new(2, 1));
+    f.render_widget(Block::new().style(Style::new().bg(pal.base).fg(pal.fg)), screen);
+    let [body, bar] = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).areas(screen);
+    let rect = body.inner(Margin::new(1, 1));
+    let head = Span::styled(p.label.clone(), Style::new().fg(pal.accent).add_modifier(Modifier::BOLD));
+    let inner = panel_in(f, pal, rect, rect, head, pal.panel_focus).inner(Margin::new(2, 0));
+    let laid = text::layout(&p.sample, inner.width.saturating_sub(1), show_strongs, (23, Some(4)), None, &pal.text());
+    let lines: Vec<Line> = std::iter::once(Line::raw("")).chain(laid.lines).collect();
+    f.render_widget(Paragraph::new(lines), inner);
+
+    let status = Line::from(vec![
+        Span::styled(
+            format!(" {} ", t("mode.normal")),
+            Style::new().fg(Color::Black).bg(pal.accent).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(format!(" {}", p.reference), Style::new().fg(pal.fg).add_modifier(Modifier::BOLD)),
+    ]);
+    f.render_widget(Paragraph::new(status).style(Style::new().bg(pal.bar)), bar);
 }
