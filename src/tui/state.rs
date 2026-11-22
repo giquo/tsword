@@ -10,8 +10,10 @@ use crate::paths;
 pub struct Saved {
     /// Módulos abiertos (uno por panel).
     pub modules: Vec<String>,
-    /// Posición como `OSIS.capítulo.versículo`.
+    /// Posición de los paneles enlazados, como `OSIS.capítulo.versículo`.
     pub pos: Option<String>,
+    /// Posición de cada panel suelto (`free.N=`), por índice en `modules`.
+    pub free: BTreeMap<usize, String>,
     pub strongs: bool,
     pub marks: BTreeMap<char, String>,
 }
@@ -31,7 +33,9 @@ pub fn load() -> Saved {
             "pos" => s.pos = Some(v),
             "strongs" => s.strongs = v == "1",
             k => {
-                if let Some(c) = k.strip_prefix("mark.").and_then(|m| m.chars().next()) {
+                if let Some(i) = k.strip_prefix("free.").and_then(|i| i.parse().ok()) {
+                    s.free.insert(i, v);
+                } else if let Some(c) = k.strip_prefix("mark.").and_then(|m| m.chars().next()) {
                     s.marks.insert(c, v);
                 }
             }
@@ -45,6 +49,9 @@ pub fn save(s: &Saved) {
     out.push_str(&format!("modules={}\n", s.modules.join(",")));
     if let Some(p) = &s.pos {
         out.push_str(&format!("pos={p}\n"));
+    }
+    for (i, p) in &s.free {
+        out.push_str(&format!("free.{i}={p}\n"));
     }
     out.push_str(&format!("strongs={}\n", u8::from(s.strongs)));
     for (c, p) in &s.marks {

@@ -13,7 +13,7 @@ Una Biblia para la terminal, escrita en Rust.
 console-word        # abre la TUI (? o F1 muestra las teclas)
 ```
 
-`j`/`k` versículo · `{`/`}` capítulo · `[[`/`]]` libro · `:Jn 3:16` ir a · `/` buscar · `w`/`W` palabra · `K` Strong · `s` mostrar Strong · `Ctrl-w v` paralelo · `gp` paquetes · `:q` salir.
+`j`/`k` versículo · `{`/`}` capítulo · `[[`/`]]` libro · `:Jn 3:16` ir a · `/` buscar · `w`/`W` palabra · `K` Strong · `s` mostrar Strong · `Ctrl-w v` paralelo · `Ctrl-w b` enlazar/soltar panel · `gp` paquetes · `:q` salir.
 
 ## CLI
 

@@ -105,7 +105,8 @@ Cuatro columnas: libros, capítulos, lectura y diccionario Strong (siempre visib
 | `:find TEXTO` | lista todas las ocurrencias de una palabra o frase en la Biblia, con las coincidencias en negrilla y otro color; `Enter` va al versículo, `/` busca otra cosa, `Esc` cierra |
 | `K` | diccionario Strong de la palabra bajo el cursor (la primera con Strong, si no hay cursor) |
 | `s` | mostrar / ocultar números Strong |
-| `Ctrl-w v` / `Ctrl-w s` | abrir otra versión al lado / debajo (todas siguen el mismo versículo; se pueden combinar) |
+| `Ctrl-w v` / `Ctrl-w s` | abrir otra versión al lado / debajo (los paneles enlazados siguen el mismo versículo; se pueden combinar) |
+| `Ctrl-w b`, `:set sync` / `:set nosync` | enlazar / soltar el panel con foco: uno suelto ("suelto" en el título) se mueve por su cuenta; al enlazarlo, los demás enlazados saltan a su versículo |
 | `Ctrl-h` / `Ctrl-j` / `Ctrl-k` / `Ctrl-l` (o `Ctrl-w h/j/k/l`), `Ctrl-w w` | moverse (según la posición en pantalla) entre las columnas de libros y capítulos, los paneles y el panel Strong (con foco: `j`/`k` desplazan) |
 | en Libros / Capítulos | `j`/`k` mover, `gg`/`G` (`5G`), `Enter` o `l` elegir (libro → capítulos → lectura), `h` volver, `Esc` salir |
 | `Ctrl-w q` / `Ctrl-w o` | cerrar este panel / dejar solo este |

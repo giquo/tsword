@@ -95,7 +95,10 @@ fn draw_panes(f: &mut Frame, app: &mut App, area: Rect) {
         let text_style = if focused { border.add_modifier(Modifier::BOLD) } else { border };
 
         // Cada panel va en su propio recuadro, con la versión en el título.
-        let title = format!(" {} · {} {} ", pane.bible.name(), books::display_name(pane.bible.book(pos)), pos.chapter);
+        let mut title = format!(" {} · {} {} ", pane.bible.name(), books::display_name(pane.bible.book(pos)), pos.chapter);
+        if !pane.linked && app.panes.len() > 1 {
+            title.push_str(&format!("· {} ", t("tui.free")));
+        }
         let block = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(border)
@@ -152,8 +155,8 @@ fn draw_panes(f: &mut Frame, app: &mut App, area: Rect) {
 
 /// Ancho de la columna de libros: el nombre más largo más el borde.
 fn side_books_width(app: &App) -> u16 {
-    let Some(p) = app.panes.first() else { return 0 };
-    let w = p.bible.sys.books.iter().map(|b| books::display_name(b).width()).max().unwrap_or(10);
+    let Some(b) = app.main() else { return 0 };
+    let w = b.sys.books.iter().map(|b| books::display_name(b).width()).max().unwrap_or(10);
     (w as u16 + 4).min(24)
 }
 
@@ -191,9 +194,9 @@ fn draw_list(f: &mut Frame, area: Rect, title: &str, items: Vec<String>, sel: us
 }
 
 fn draw_books(f: &mut Frame, app: &App, area: Rect) {
-    let Some(p) = app.panes.first() else { return };
+    let Some(b) = app.main() else { return };
     let focused = app.side.is_some();
-    let names = p.bible.sys.books.iter().map(books::display_name).collect();
+    let names = b.sys.books.iter().map(books::display_name).collect();
     let sel = if focused { app.side_book } else { app.pos.book };
     draw_list(f, area, &t("side.books"), names, sel, Some(app.pos.book), app.side == Some(Side::Books));
 }
@@ -204,7 +207,7 @@ fn draw_chapters(f: &mut Frame, app: &App, area: Rect) {
     let n = if focused {
         app.side_chapters()
     } else {
-        app.panes.first().map(|p| p.bible.book(app.pos).chapters()).unwrap_or(1)
+        app.main().map(|b| b.book(app.pos).chapters()).unwrap_or(1)
     };
     let items = (1..=n).map(|c| c.to_string()).collect();
     let current = (book == app.pos.book).then(|| app.pos.chapter as usize - 1);
@@ -431,6 +434,7 @@ const HELP: &[(&str, &str)] = &[
     ("s", "help.s"),
     ("^h ^j ^k ^l", "help.move"),
     ("^w v/s  ^w q  ^w o", "help.window"),
+    ("^w b  :set nosync", "help.sync"),
     (":v MOD  gv", "help.version"),
     ("m{a-z}  '{a-z}  ''", "help.marks"),
     ("^o ^i", "help.jumps"),

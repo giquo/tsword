@@ -27,6 +27,12 @@ pub struct Pane {
     pub scroll: usize,
     /// Palabra bajo el cursor en el versículo actual (`None`: ninguna).
     pub word: Option<usize>,
+    /// Posición de este panel, en su propia versificación. La del panel
+    /// con foco es `App::pos`; esta se pone al día en `App::load`.
+    pub pos: Pos,
+    /// Los paneles enlazados siguen todos el mismo versículo; uno suelto
+    /// (`Ctrl-w b`, `:set nosync`) se mueve solo.
+    pub linked: bool,
 }
 
 pub enum Mode {
@@ -80,7 +86,7 @@ pub struct App {
     /// Rectángulo de cada panel en el último dibujo (para `Ctrl-w h/j/k/l`).
     pub pane_rects: Vec<Rect>,
     pub focus: usize,
-    /// Posición actual, en la versificación del primer panel.
+    /// Posición del panel con foco, en su versificación.
     pub pos: Pos,
     pub mode: Mode,
     pub overlay: Overlay,
@@ -130,7 +136,27 @@ fn installed_bibles() -> Vec<Conf> {
 
 fn open_pane(conf: Conf) -> Result<Pane, String> {
     let bible = Bible::open(&paths::data_dir(), conf).map_err(text_error)?;
-    Ok(Pane { bible, verses: Vec::new(), loaded: None, scroll: 0, word: None })
+    let pos = default_pos(&bible);
+    Ok(Pane { bible, verses: Vec::new(), loaded: None, scroll: 0, word: None, pos, linked: true })
+}
+
+/// Juan 1:1 si existe; si no, el principio.
+fn default_pos(b: &Bible) -> Pos {
+    let book = b.sys.books.iter().position(|x| x.osis == "John").unwrap_or(0);
+    Pos { book, chapter: 1, verse: 1 }
+}
+
+fn key_in(b: &Bible, pos: Pos) -> String {
+    format!("{}.{}.{}", b.sys.books[pos.book].osis, pos.chapter, pos.verse)
+}
+
+fn parse_in(b: &Bible, key: &str) -> Option<Pos> {
+    let mut it = key.split('.');
+    let osis = it.next()?;
+    let chapter = it.next()?.parse().ok()?;
+    let verse = it.next()?.parse().ok()?;
+    let book = b.sys.books.iter().position(|x| x.osis == osis)?;
+    Some(b.clamp(Pos { book, chapter, verse }))
 }
 
 impl App {
@@ -166,10 +192,18 @@ impl App {
             align: Some(Align::Center),
         };
         let bibles = installed_bibles();
-        for name in &saved.modules {
+        for (si, name) in saved.modules.iter().enumerate() {
             if let Some(c) = bibles.iter().find(|c| c.name.eq_ignore_ascii_case(name)) {
                 match open_pane(c.clone()) {
-                    Ok(p) => app.panes.push(p),
+                    Ok(mut p) => {
+                        // Los paneles sueltos guardan su propia posición.
+                        let free = saved.free.get(&si);
+                        p.linked = free.is_none();
+                        if let Some(pos) = free.or(saved.pos.as_ref()).and_then(|k| parse_in(&p.bible, k)) {
+                            p.pos = pos;
+                        }
+                        app.panes.push(p)
+                    }
                     Err(e) => app.message = Some((format!("{name}: {e}"), true)),
                 }
             }
@@ -181,7 +215,10 @@ impl App {
             let mut sorted = bibles.clone();
             sorted.sort_by_key(|c| !c.lang().starts_with(ui));
             for c in sorted {
-                if let Ok(p) = open_pane(c) {
+                if let Ok(mut p) = open_pane(c) {
+                    if let Some(pos) = saved.pos.as_deref().and_then(|k| parse_in(&p.bible, k)) {
+                        p.pos = pos;
+                    }
                     app.panes.push(p);
                     break;
                 }
@@ -192,25 +229,20 @@ impl App {
             app.overlay = Overlay::Packages(Box::new(Packages::new()));
             app.message = Some((t("tui.install_first"), false));
         } else {
-            let first = match saved.pos.as_deref().and_then(|k| app.parse_key(k)) {
-                Some(p) => p,
-                None => {
-                    // Juan 1:1 por defecto si existe; si no, el principio.
-                    let b = &app.panes[0].bible;
-                    let book = b.sys.books.iter().position(|x| x.osis == "John").unwrap_or(0);
-                    Pos { book, chapter: 1, verse: 1 }
-                }
-            };
-            app.pos = first;
+            app.pos = app.panes[0].pos;
             app.load();
         }
         app
     }
 
     pub fn save(&self) {
+        let key = |i: usize| key_in(&self.panes[i].bible, self.pane_pos(i));
+        // `pos` es la de los paneles enlazados (o la del foco si no hay).
+        let group = (0..self.panes.len()).find(|&i| self.panes[i].linked).unwrap_or(self.focus);
         state::save(&state::Saved {
             modules: self.panes.iter().map(|p| p.bible.name().to_string()).collect(),
-            pos: (!self.panes.is_empty()).then(|| self.pos_key(self.pos)),
+            pos: (!self.panes.is_empty()).then(|| key(group)),
+            free: (0..self.panes.len()).filter(|&i| !self.panes[i].linked).map(|i| (i, key(i))).collect(),
             strongs: self.show_strongs,
             marks: self.marks.clone(),
         });
@@ -218,56 +250,75 @@ impl App {
 
     // ── Posiciones ────────────────────────────────────────────────────
 
-    fn main(&self) -> Option<&Bible> {
-        self.panes.first().map(|p| &p.bible)
+    /// La Biblia del panel con foco: la de `self.pos`, las columnas de
+    /// libros y capítulos y las referencias.
+    pub fn main(&self) -> Option<&Bible> {
+        self.panes.get(self.focus).map(|p| &p.bible)
     }
 
     fn pos_key(&self, pos: Pos) -> String {
         match self.main() {
-            Some(b) => format!("{}.{}.{}", b.sys.books[pos.book].osis, pos.chapter, pos.verse),
+            Some(b) => key_in(b, pos),
             None => String::new(),
         }
     }
 
     fn parse_key(&self, key: &str) -> Option<Pos> {
-        let b = self.main()?;
-        let mut it = key.split('.');
-        let osis = it.next()?;
-        let chapter = it.next()?.parse().ok()?;
-        let verse = it.next()?.parse().ok()?;
-        let book = b.sys.books.iter().position(|x| x.osis == osis)?;
-        Some(b.clamp(Pos { book, chapter, verse }))
+        parse_in(self.main()?, key)
     }
 
-    /// Posición del panel `i` (convertida a su versificación).
+    /// Posición del panel `i`, en su versificación: la del foco convertida
+    /// si ambos están enlazados, o la suya propia.
     pub fn pane_pos(&self, i: usize) -> Pos {
-        if i == 0 {
+        if i == self.focus {
             return self.pos;
         }
-        let main = &self.panes[0].bible;
-        self.panes[i].bible.convert(main.sys, self.pos)
+        match (self.panes.get(self.focus), self.panes.get(i)) {
+            (Some(f), Some(p)) if f.linked && p.linked => p.bible.convert(f.bible.sys, self.pos),
+            (_, Some(p)) => p.pos,
+            _ => self.pos,
+        }
+    }
+
+    /// Guarda en cada panel la posición que muestra.
+    fn store(&mut self) {
+        for i in 0..self.panes.len() {
+            self.panes[i].pos = self.pane_pos(i);
+        }
+    }
+
+    /// Pasa el foco al panel `i`; `self.pos` pasa a ser la suya.
+    fn set_focus(&mut self, i: usize) {
+        if i == self.focus || i >= self.panes.len() {
+            return;
+        }
+        self.store();
+        self.focus = i;
+        self.pos = self.panes[i].pos;
+        self.load();
+    }
+
+    /// Carga en el panel `i` el capítulo de `p`.
+    fn fill(&mut self, i: usize, p: Pos) {
+        let pane = &mut self.panes[i];
+        if pane.loaded != Some((p.book, p.chapter)) {
+            pane.verses = match pane.bible.chapter(p.book, p.chapter) {
+                Ok(v) => v,
+                Err(e) => {
+                    self.message = Some((text_error(e), true));
+                    Vec::new()
+                }
+            };
+            pane.loaded = Some((p.book, p.chapter));
+        }
     }
 
     /// Carga el capítulo actual en todos los paneles y ajusta el versículo
     /// a uno que exista.
     fn load(&mut self) {
-        if let Some(b) = self.main() {
-            self.pos = b.clamp(self.pos);
-        }
-        for i in 0..self.panes.len() {
-            let p = self.pane_pos(i);
-            let pane = &mut self.panes[i];
-            if pane.loaded != Some((p.book, p.chapter)) {
-                pane.verses = match pane.bible.chapter(p.book, p.chapter) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        self.message = Some((text_error(e), true));
-                        Vec::new()
-                    }
-                };
-                pane.loaded = Some((p.book, p.chapter));
-            }
-        }
+        let Some(b) = self.main() else { return };
+        self.pos = b.clamp(self.pos);
+        self.fill(self.focus, self.pos);
         let nums = self.verse_nums();
         if !nums.is_empty() && !nums.contains(&self.pos.verse) {
             self.pos.verse = nums
@@ -276,13 +327,32 @@ impl App {
                 .find(|&n| n >= self.pos.verse)
                 .unwrap_or(*nums.last().unwrap());
         }
+        self.store();
+        for i in 0..self.panes.len() {
+            let p = self.panes[i].pos;
+            self.fill(i, p);
+        }
     }
 
     fn verse_nums(&self) -> Vec<u16> {
         self.panes
-            .first()
+            .get(self.focus)
             .map(|p| p.verses.iter().map(|v| v.num).filter(|&n| n > 0).collect())
             .unwrap_or_default()
+    }
+
+    /// Enlaza o suelta el panel con foco (`None`: alterna). Al enlazarlo,
+    /// los demás paneles enlazados saltan a su versículo.
+    fn set_sync(&mut self, on: Option<bool>) {
+        if self.panes.is_empty() {
+            return;
+        }
+        self.store();
+        let pane = &mut self.panes[self.focus];
+        pane.linked = on.unwrap_or(!pane.linked);
+        let msg = if pane.linked { "tui.linked" } else { "tui.unlinked" };
+        self.message = Some((t(msg), false));
+        self.load();
     }
 
     fn goto(&mut self, pos: Pos, jump: bool) {
@@ -365,7 +435,7 @@ impl App {
                 (Some(i), true) if i + 1 < nums.len() => self.pos.verse = nums[i + 1],
                 (Some(i), false) if i > 0 => self.pos.verse = nums[i - 1],
                 (_, forward) => {
-                    let b = &self.panes[0].bible;
+                    let b = &self.panes[self.focus].bible;
                     let next = b.step_chapter(self.pos, if forward { 1 } else { -1 });
                     if (next.book, next.chapter) == (self.pos.book, self.pos.chapter) {
                         break;
@@ -489,15 +559,7 @@ impl App {
             .or(self.starts.first())
             .map(|s| s.0)
             .unwrap_or(1);
-        let p = self.pane_pos(self.focus);
-        let main_verse = if self.focus == 0 {
-            verse
-        } else {
-            // Volver a la versificación del primer panel.
-            let other = &self.panes[self.focus].bible;
-            self.panes[0].bible.convert(other.sys, Pos { verse, ..p }).verse
-        };
-        self.pos.verse = main_verse.max(1);
+        self.pos.verse = verse.max(1);
         for p in &mut self.panes {
             p.word = None;
         }
@@ -593,7 +655,7 @@ impl App {
         }
         let focus = self.focus;
         let bible = &self.panes[focus].bible;
-        let start = self.pane_pos(focus);
+        let start = self.pos;
         let total: usize = bible.sys.books.iter().map(|b| b.verses.iter().map(|&v| v as usize).sum::<usize>()).sum();
         let mut p = start;
         let mut wrapped = false;
@@ -608,12 +670,7 @@ impl App {
             if plain.contains(&q) {
                 let first = q.split_whitespace().next().unwrap_or("");
                 let word = text::words(&spans).iter().position(|(w, _)| norm(w).contains(first));
-                let main = if focus == 0 {
-                    p
-                } else {
-                    self.panes[0].bible.convert(self.panes[focus].bible.sys, p)
-                };
-                self.goto(main, true);
+                self.goto(p, true);
                 self.panes[focus].word = word;
                 self.align = Some(Align::Center);
                 self.message = wrapped.then(|| {
@@ -727,14 +784,8 @@ impl App {
             Act::Close => self.overlay = Overlay::None,
             Act::Jump(p) => {
                 self.overlay = Overlay::None;
-                // Igual que `/`: la posición va a la Biblia principal.
-                let focus = self.focus;
-                let main = if focus == 0 {
-                    p
-                } else {
-                    self.panes[0].bible.convert(self.panes[focus].bible.sys, p)
-                };
-                self.goto(main, true);
+                // Igual que `/`: la posición es la del panel con foco.
+                self.goto(p, true);
                 self.align = Some(Align::Center);
             }
         }
@@ -763,6 +814,9 @@ impl App {
                 "strongs" | "strong" => self.show_strongs = true,
                 "nostrongs" | "nostrong" => self.show_strongs = false,
                 "strongs!" | "invstrongs" => self.show_strongs = !self.show_strongs,
+                "sync" | "scrollbind" | "scb" => self.set_sync(Some(true)),
+                "nosync" | "noscrollbind" | "noscb" => self.set_sync(Some(false)),
+                "sync!" | "invsync" | "scrollbind!" | "scb!" => self.set_sync(None),
                 _ => self.message = Some((tf("cmd.unknown_option", &[("option", &arg)]), true)),
             },
             "strong" | "st" | "s" => {
@@ -853,7 +907,7 @@ impl App {
             self.message = Some((tf("error.not_installed", &[("module", &name)]), true));
             return;
         };
-        let pane = match open_pane(conf) {
+        let mut pane = match open_pane(conf) {
             Ok(p) => p,
             Err(e) => {
                 self.message = Some((e, true));
@@ -861,25 +915,25 @@ impl App {
             }
         };
         if self.panes.is_empty() {
+            self.pos = pane.pos;
             self.panes.push(pane);
             self.layout = Node::Leaf(0);
             self.focus = 0;
-            let book = self.panes[0].bible.sys.books.iter().position(|x| x.osis == "John").unwrap_or(0);
-            self.pos = Pos { book, chapter: 1, verse: 1 };
-        } else if let Some(dir) = split {
-            self.panes.insert(self.focus + 1, pane);
-            self.layout.split(self.focus, dir);
-            self.focus += 1;
-        } else if self.focus == 0 {
-            let old = self.panes[0].bible.sys;
-            let new_pos = pane.bible.convert(old, self.pos);
-            self.panes[0] = pane;
-            self.pos = new_pos;
-            for p in &mut self.panes {
-                p.loaded = None;
-            }
         } else {
-            self.panes[self.focus] = pane;
+            // El panel nuevo empieza en el versículo del que tiene foco, y
+            // enlazado o suelto igual que él.
+            self.store();
+            let cur = &self.panes[self.focus];
+            pane.pos = pane.bible.convert(cur.bible.sys, self.pos);
+            pane.linked = cur.linked;
+            if let Some(dir) = split {
+                self.panes.insert(self.focus + 1, pane);
+                self.layout.split(self.focus, dir);
+                self.focus += 1;
+            } else {
+                self.panes[self.focus] = pane;
+            }
+            self.pos = self.panes[self.focus].pos;
         }
         self.load();
         self.align = Some(Align::Center);
@@ -890,15 +944,11 @@ impl App {
             self.message = Some((t("cmd.last_pane"), true));
             return;
         }
-        if self.focus == 0 {
-            let new_pos = self.pane_pos(1);
-            self.panes.remove(0);
-            self.pos = new_pos;
-        } else {
-            self.panes.remove(self.focus);
-        }
+        self.store();
+        self.panes.remove(self.focus);
         self.layout.remove(self.focus);
         self.focus = self.focus.saturating_sub(1).min(self.panes.len() - 1);
+        self.pos = self.panes[self.focus].pos;
         self.load();
     }
 
@@ -907,7 +957,8 @@ impl App {
             return;
         }
         let new_pos = self.pane_pos(keep);
-        let pane = self.panes.swap_remove(keep);
+        let mut pane = self.panes.swap_remove(keep);
+        pane.linked = true;
         self.panes = vec![pane];
         self.layout = Node::Leaf(0);
         self.pos = new_pos;
@@ -1052,13 +1103,13 @@ impl App {
                         let installed: Vec<String> =
                             installed_bibles().iter().map(|c| c.name.to_lowercase()).collect();
                         let before = self.panes.len();
-                        let main_pos_key = self.pos_key(self.pos);
+                        self.store();
                         self.panes.retain(|p| installed.contains(&p.bible.name().to_lowercase()));
                         if self.panes.len() != before {
                             self.layout = Node::row(self.panes.len());
                             self.focus = 0;
-                            if let Some(p) = self.parse_key(&main_pos_key) {
-                                self.pos = p;
+                            if let Some(p) = self.panes.first() {
+                                self.pos = p.pos;
                             }
                             for p in &mut self.panes {
                                 p.loaded = None;
@@ -1270,11 +1321,12 @@ impl App {
             visible.iter().rev().find(|(_, l)| *l <= target).or(visible.first())
         };
         if let Some(&(v, _)) = pick
-            && self.focus == 0 && v > 0 {
+            && v > 0 {
                 self.pos.verse = v;
                 for p in &mut self.panes {
                     p.word = None;
                 }
+                self.load();
             }
     }
 
@@ -1380,15 +1432,13 @@ impl App {
             self.side_chapter = self.pos.chapter;
         }
         self.strong_focus = false;
-        self.focus = 0;
         self.side = Some(side);
     }
 
     /// Capítulos del libro marcado en la columna de libros.
     pub fn side_chapters(&self) -> u16 {
-        self.panes
-            .first()
-            .and_then(|p| p.bible.sys.books.get(self.side_book))
+        self.main()
+            .and_then(|b| b.sys.books.get(self.side_book))
             .map(|b| b.chapters())
             .unwrap_or(1)
     }
@@ -1400,7 +1450,7 @@ impl App {
         if ctrl {
             return false;
         }
-        let books = self.panes.first().map(|p| p.bible.sys.books.len()).unwrap_or(0);
+        let books = self.main().map(|b| b.sys.books.len()).unwrap_or(0);
         let chapters = self.side_chapters() as usize;
         let (sel, len) = match side {
             Side::Books => (self.side_book, books),
@@ -1469,12 +1519,12 @@ impl App {
             'w' => {
                 if self.side.is_some() {
                     self.side = None;
-                    self.focus = 0;
+                    self.set_focus(0);
                 } else if self.strong_focus {
                     self.strong_focus = false;
                     self.focus_side(Side::Books);
                 } else if self.focus + 1 < self.panes.len() {
-                    self.focus += 1;
+                    self.set_focus(self.focus + 1);
                 } else if self.strong.is_some() {
                     self.strong_focus = true;
                 } else {
@@ -1488,14 +1538,15 @@ impl App {
                         Side::Chapters => {
                             self.side = None;
                             // El panel más a la izquierda (y arriba).
-                            self.focus = (0..self.panes.len())
+                            let i = (0..self.panes.len())
                                 .min_by_key(|&i| self.pane_rects.get(i).map(|r| (r.x, r.y)).unwrap_or_default())
                                 .unwrap_or(0);
+                            self.set_focus(i);
                         }
                     }
                 } else if !self.strong_focus {
                     match split::neighbor(&self.pane_rects, self.focus, 'l') {
-                        Some(i) => self.focus = i,
+                        Some(i) => self.set_focus(i),
                         None if self.strong.is_some() => self.strong_focus = true,
                         None => {}
                     }
@@ -1510,7 +1561,7 @@ impl App {
                     self.strong_focus = false;
                 } else {
                     match split::neighbor(&self.pane_rects, self.focus, 'h') {
-                        Some(i) => self.focus = i,
+                        Some(i) => self.set_focus(i),
                         None => self.focus_side(Side::Chapters),
                     }
                 }
@@ -1519,9 +1570,10 @@ impl App {
                 if self.side.is_none() && !self.strong_focus
                     && let Some(i) = split::neighbor(&self.pane_rects, self.focus, c)
                 {
-                    self.focus = i;
+                    self.set_focus(i);
                 }
             }
+            'b' => self.set_sync(None),
             'q' | 'c' => {
                 if self.strong_focus {
                     self.strong = None;
