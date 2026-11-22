@@ -1139,6 +1139,10 @@ impl App {
                 self.jump_forward(n)
             }
             (KeyCode::Char('w'), true) => self.pending = Some(Pending::Window),
+            // Ctrl-h/j/k/l: moverse entre columnas y paneles. Muchas
+            // terminales mandan Ctrl-h como Backspace.
+            (KeyCode::Char(c @ ('h' | 'j' | 'k' | 'l')), true) => self.window(c),
+            (KeyCode::Backspace, _) => self.window('h'),
             (KeyCode::Char('e'), true) => {
                 let n = self.take_count() as usize;
                 if let Some(p) = self.panes.get_mut(self.focus) {
@@ -1213,7 +1217,7 @@ impl App {
                 self.mode = Mode::Command(String::new())
             }
             (KeyCode::Char('/'), false) => self.mode = Mode::Search { forward: true, text: String::new() },
-            (KeyCode::Char('?'), false) => self.mode = Mode::Search { forward: false, text: String::new() },
+            (KeyCode::Char('?'), false) | (KeyCode::F(1), _) => self.overlay = Overlay::Help { scroll: 0 },
             (KeyCode::Char('n'), false) => {
                 if let Some((q, f)) = self.last_search.clone() {
                     self.search(&q, f)
@@ -1229,7 +1233,6 @@ impl App {
             (KeyCode::Char('H'), false) => self.screen_verse(0.0),
             (KeyCode::Char('M'), false) => self.screen_verse(0.5),
             (KeyCode::Char('L'), false) => self.screen_verse(1.0),
-            (KeyCode::F(1), _) => self.overlay = Overlay::Help { scroll: 0 },
             (KeyCode::Char('q'), false) => {
                 if self.strong.is_some() {
                     self.strong = None;

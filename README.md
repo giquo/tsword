@@ -10,7 +10,7 @@ Una Biblia para la terminal, escrita en Rust.
 ## TUI
 
 ```sh
-console-word        # abre la TUI (F1 o :help muestra las teclas)
+console-word        # abre la TUI (? o F1 muestra las teclas)
 ```
 
 `j`/`k` versículo · `{`/`}` capítulo · `[[`/`]]` libro · `:Jn 3:16` ir a · `/` buscar · `w`/`W` palabra · `K` Strong · `s` mostrar Strong · `Ctrl-w v` paralelo · `gp` paquetes · `:q` salir.

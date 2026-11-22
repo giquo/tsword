@@ -101,19 +101,19 @@ Cuatro columnas: libros, capítulos, lectura y diccionario Strong (siempre visib
 | `H` / `M` / `L` | versículo arriba / al medio / abajo de la pantalla |
 | `Ctrl-d` / `Ctrl-u`, `Ctrl-f` / `Ctrl-b`, `Ctrl-e` / `Ctrl-y` | media página / página / una línea |
 | `zz` / `zt` / `zb` | centrar / arriba / abajo |
-| `/` `?` | buscar en toda la Biblia, sin importar tildes (`n` / `N` para siguiente / anterior) |
+| `/` | buscar en toda la Biblia, sin importar tildes (`n` / `N` para siguiente / anterior) |
 | `:find TEXTO` | lista todas las ocurrencias de una palabra o frase en la Biblia, con las coincidencias en negrilla y otro color; `Enter` va al versículo, `/` busca otra cosa, `Esc` cierra |
 | `K` | diccionario Strong de la palabra bajo el cursor (la primera con Strong, si no hay cursor) |
 | `s` | mostrar / ocultar números Strong |
 | `Ctrl-w v` / `Ctrl-w s` | abrir otra versión al lado / debajo (todas siguen el mismo versículo; se pueden combinar) |
-| `Ctrl-w h` / `j` / `k` / `l` / `w` | moverse (según la posición en pantalla) entre las columnas de libros y capítulos, los paneles y el panel Strong (con foco: `j`/`k` desplazan) |
+| `Ctrl-h` / `Ctrl-j` / `Ctrl-k` / `Ctrl-l` (o `Ctrl-w h/j/k/l`), `Ctrl-w w` | moverse (según la posición en pantalla) entre las columnas de libros y capítulos, los paneles y el panel Strong (con foco: `j`/`k` desplazan) |
 | en Libros / Capítulos | `j`/`k` mover, `gg`/`G` (`5G`), `Enter` o `l` elegir (libro → capítulos → lectura), `h` volver, `Esc` salir |
 | `Ctrl-w q` / `Ctrl-w o` | cerrar este panel / dejar solo este |
 | `gv` | pasar a la siguiente versión instalada |
 | `m{a-z}` / `'{a-z}` / `''` | poner marcador / ir al marcador / volver al salto anterior |
 | `Ctrl-o` / `Ctrl-i` (Tab) | historial de saltos: atrás / adelante |
 | `gp` | gestor de paquetes |
-| `F1`, `:help` | ayuda con las teclas |
+| `?`, `F1`, `:help` | ayuda con las teclas |
 | `q` | cerrar el panel Strong o el panel actual; con uno solo, salir |
 
 ### Comandos `:`
