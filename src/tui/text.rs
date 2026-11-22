@@ -131,7 +131,7 @@ impl Default for Theme {
             strong: Style::new().fg(Color::Yellow).add_modifier(Modifier::DIM),
             number: Style::new().fg(Color::DarkGray),
             number_current: Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-            verse: Style::new().bg(Color::Rgb(30, 34, 42)),
+            verse: Style::new().bg(Color::Rgb(40, 44, 56)),
             cursor: Style::new().bg(Color::Rgb(68, 76, 92)),
             selection: Style::new().bg(Color::Rgb(58, 52, 86)),
         }
