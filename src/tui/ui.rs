@@ -29,14 +29,15 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     // Cuatro columnas: libros | capítulos | lectura | diccionario. En
     // pantallas estrechas se ocultan las que sobran: libros y capítulos
     // solo aparecen con foco (Ctrl-w h), y el diccionario solo con una
-    // entrada abierta (K), debajo del texto si no cabe al lado.
+    // entrada abierta (K), debajo del texto si no cabe al lado. En pantallas
+    // anchas el diccionario está siempre, salvo que se oculte con `gd`.
     let wide = main.width >= WIDE;
     let medium = main.width >= MEDIUM;
     let side = app.side.is_some() && !app.panes.is_empty();
     let has_strong = app.strong.is_some();
     let show_books = side || (wide && !app.panes.is_empty());
     let show_chapters = side || (medium && !app.panes.is_empty());
-    let dict_right = wide || (medium && has_strong);
+    let dict_right = (wide && app.show_dict) || (medium && has_strong);
     let dict_below = !dict_right && has_strong;
 
     let books_w = if show_books { side_books_width(app) } else { 0 };
@@ -446,6 +447,7 @@ const HELP: &[(&str, &str)] = &[
     (":find TEXTO", "help.find"),
     ("v V  y  Y", "help.visual"),
     ("K", "help.k"),
+    ("gd  :set nodict", "help.dict"),
     ("s", "help.s"),
     ("^h ^j ^k ^l", "help.move"),
     ("^w v/s  ^w q  ^w o", "help.window"),

@@ -175,3 +175,6 @@ theme.oceano = Ocean
 theme.vino = Wine
 theme.sepia = Sepia
 theme.carbon = Charcoal
+help.dict = show / hide the dictionary panel
+dict.shown = Dictionary: shown
+dict.hidden = Dictionary: hidden (K opens it)

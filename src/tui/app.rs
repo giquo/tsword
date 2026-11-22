@@ -115,6 +115,9 @@ pub struct App {
     pub side_book: usize,
     pub side_chapter: u16,
     pub show_strongs: bool,
+    /// Panel del diccionario en pantallas anchas aunque no haya entrada
+    /// abierta (`gd`, `:set nodict`). Con una entrada abierta se ve igual.
+    pub show_dict: bool,
     /// Modo visual: versículo donde empezó la selección (mismo capítulo).
     pub visual: Option<Pos>,
     count: Option<u32>,
@@ -198,6 +201,7 @@ impl App {
             side_book: 0,
             side_chapter: 1,
             show_strongs: saved.strongs,
+            show_dict: saved.dict,
             visual: None,
             count: None,
             pending: None,
@@ -267,6 +271,7 @@ impl App {
             pos: (!self.panes.is_empty()).then(|| key(group)),
             free: (0..self.panes.len()).filter(|&i| !self.panes[i].linked).map(|i| (i, key(i))).collect(),
             strongs: self.show_strongs,
+            dict: self.show_dict,
             marks: self.marks.clone(),
             theme: Some(theme::current().key.to_string()),
         });
@@ -838,6 +843,9 @@ impl App {
                 "strongs" | "strong" => self.show_strongs = true,
                 "nostrongs" | "nostrong" => self.show_strongs = false,
                 "strongs!" | "invstrongs" => self.show_strongs = !self.show_strongs,
+                "dict" => self.set_dict(true),
+                "nodict" => self.set_dict(false),
+                "dict!" | "invdict" => self.toggle_dict(),
                 "sync" | "scrollbind" | "scb" => self.set_sync(Some(true)),
                 "nosync" | "noscrollbind" | "noscb" => self.set_sync(Some(false)),
                 "sync!" | "invsync" | "scrollbind!" | "scb!" => self.set_sync(None),
@@ -997,6 +1005,22 @@ impl App {
         self.pos = new_pos;
         self.focus = 0;
         self.load();
+    }
+
+    /// `gd`: si el diccionario se ve (fijo o con una entrada), lo oculta y
+    /// cierra la entrada; si no, lo deja fijo.
+    fn toggle_dict(&mut self) {
+        let visible = self.show_dict || self.strong.is_some();
+        self.set_dict(!visible);
+    }
+
+    fn set_dict(&mut self, on: bool) {
+        self.show_dict = on;
+        if !on {
+            self.strong = None;
+            self.strong_focus = false;
+        }
+        self.message = Some((t(if on { "dict.shown" } else { "dict.hidden" }), false));
     }
 
     /// Abre el cuadro de temas con Jeremías 9:23 de la versión del panel
@@ -1525,6 +1549,7 @@ impl App {
                 }
             }
             (Pending::G, 'p') => self.open_packages(),
+            (Pending::G, 'd') => self.toggle_dict(),
             (Pending::G, 'v') => self.set_version("", None),
             (Pending::Z, 'z' | '.') => self.align = Some(Align::Center),
             (Pending::Z, 't') => self.align = Some(Align::Top),

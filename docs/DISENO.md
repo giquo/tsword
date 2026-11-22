@@ -72,7 +72,7 @@ Las referencias aceptan nombres en español e inglés, abreviaturas, sin importa
 
 ## TUI (etapa 2, ya funciona)
 
-`console-word` sin argumentos abre la TUI, hecha con `ratatui`. Recuerda las versiones abiertas, la posición, los marcadores, el tema y si se muestran los Strong (en `<datos>/state.txt`). Si no hay ninguna Biblia instalada, abre el gestor de paquetes.
+`console-word` sin argumentos abre la TUI, hecha con `ratatui`. Recuerda las versiones abiertas, la posición, los marcadores, el tema, si se muestran los Strong y si el diccionario está fijo (en `<datos>/state.txt`). Si no hay ninguna Biblia instalada, abre el gestor de paquetes.
 
 ```
  Libros       ░ Cap. ░ SpaRV1909 · Juan 3                 ░ Diccionario
@@ -84,7 +84,7 @@ Las referencias aceptan nombres en español e inglés, abreviaturas, sin importa
  NORMAL  Juan 3:16  SpaRV1909                                       Strong ✓  es
 ```
 
-Cuatro columnas: libros, capítulos, lectura y diccionario Strong (siempre visible; `K` lo llena). Los paneles no llevan borde: cada uno tiene un fondo algo más claro que el de la pantalla, que asoma entre ellos (`░` en el dibujo), y el título va en su primera fila; el colorido sale del tema (`:tema`). Cada panel de lectura lleva la versión en el título; `Ctrl-w v` añade otro al lado y `Ctrl-w s` debajo.
+Cuatro columnas: libros, capítulos, lectura y diccionario Strong (`K` lo llena; en pantallas anchas está siempre, salvo que se oculte con `gd`). Los paneles no llevan borde: cada uno tiene un fondo algo más claro que el de la pantalla, que asoma entre ellos (`░` en el dibujo), y el título va en su primera fila; el colorido sale del tema (`:tema`). Cada panel de lectura lleva la versión en el título; `Ctrl-w v` añade otro al lado y `Ctrl-w s` debajo.
 
 ### Keymap (vim motions)
 
@@ -103,6 +103,7 @@ Cuatro columnas: libros, capítulos, lectura y diccionario Strong (siempre visib
 | `/` | buscar en toda la Biblia, sin importar tildes (`n` / `N` para siguiente / anterior) |
 | `:find TEXTO` | lista todas las ocurrencias de una palabra o frase en la Biblia, con las coincidencias en negrilla y otro color; `Enter` va al versículo, `/` busca otra cosa, `Esc` cierra |
 | `K` | diccionario Strong de la palabra bajo el cursor (la primera con Strong, si no hay cursor) |
+| `gd` | mostrar / ocultar el panel del diccionario en pantallas anchas (oculto, `K` lo vuelve a abrir mientras haya una entrada) |
 | `s` | mostrar / ocultar números Strong |
 | `Ctrl-w v` / `Ctrl-w s` | abrir otra versión al lado / debajo (los paneles enlazados siguen el mismo versículo; se pueden combinar) |
 | `Ctrl-w b`, `:set sync` / `:set nosync` | enlazar / soltar el panel con foco: uno suelto ("suelto" en el título) se mueve por su cuenta; al enlazarlo, los demás enlazados saltan a su versículo |
@@ -127,6 +128,7 @@ Cuatro columnas: libros, capítulos, lectura y diccionario Strong (siempre visib
 | `:close`, `:only` | cerrar el panel / dejar solo este |
 | `:strong G26` | buscar un número Strong |
 | `:set strongs`, `:set nostrongs`, `:set strongs!` | mostrar / ocultar / alternar los Strong |
+| `:set dict`, `:set nodict`, `:set dict!` | mostrar / ocultar / alternar el panel del diccionario |
 | `:pkg` | gestor de paquetes |
 | `:tema`, `:tema NOMBRE` | cuadro de temas con vista previa (Jeremías 9:23) / poner un tema directo: Noche, Bosque, Océano, Vino, Sepia, Carbón (también `:colo`) |
 | `:q` | salir |

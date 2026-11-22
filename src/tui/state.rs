@@ -15,6 +15,8 @@ pub struct Saved {
     /// Posición de cada panel suelto (`free.N=`), por índice en `modules`.
     pub free: BTreeMap<usize, String>,
     pub strongs: bool,
+    /// Diccionario fijo en pantallas anchas.
+    pub dict: bool,
     pub marks: BTreeMap<char, String>,
     /// Clave del tema de colores.
     pub theme: Option<String>,
@@ -25,7 +27,7 @@ fn path() -> std::path::PathBuf {
 }
 
 pub fn load() -> Saved {
-    let mut s = Saved { strongs: false, ..Default::default() };
+    let mut s = Saved { strongs: false, dict: true, ..Default::default() };
     let Ok(text) = fs::read_to_string(path()) else { return s };
     for line in text.lines() {
         let Some((k, v)) = line.split_once('=') else { continue };
@@ -34,6 +36,7 @@ pub fn load() -> Saved {
             "modules" => s.modules = v.split(',').map(str::to_string).filter(|m| !m.is_empty()).collect(),
             "pos" => s.pos = Some(v),
             "strongs" => s.strongs = v == "1",
+            "dict" => s.dict = v == "1",
             "theme" => s.theme = Some(v),
             k => {
                 if let Some(i) = k.strip_prefix("free.").and_then(|i| i.parse().ok()) {
@@ -57,6 +60,7 @@ pub fn save(s: &Saved) {
         out.push_str(&format!("free.{i}={p}\n"));
     }
     out.push_str(&format!("strongs={}\n", u8::from(s.strongs)));
+    out.push_str(&format!("dict={}\n", u8::from(s.dict)));
     if let Some(t) = &s.theme {
         out.push_str(&format!("theme={t}\n"));
     }
