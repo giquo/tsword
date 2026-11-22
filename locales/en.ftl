@@ -160,3 +160,6 @@ side.dict = Dictionary
 side.dict_empty = Press K on a word to see its Strong entry
 mode.books = BOOKS
 mode.chapters = CHAPTERS
+mode.visual = VISUAL
+tui.copied = Copied {n} verse(s) ({how})
+help.visual = visual mode: select verses, copy (y) / copy this verse (Y, 3Y)

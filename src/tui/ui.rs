@@ -114,7 +114,7 @@ fn draw_panes(f: &mut Frame, app: &mut App, area: Rect) {
             continue;
         }
         let word = if i == app.focus { pane.word } else { None };
-        let laid = text::layout(&pane.verses, inner.width.saturating_sub(1), app.show_strongs, (pos.verse, word), &theme);
+        let laid = text::layout(&pane.verses, inner.width.saturating_sub(1), app.show_strongs, (pos.verse, word), if i == app.focus { app.selection() } else { None }, &theme);
 
         // Que el cursor quede visible (o alineado, tras zz/zt/zb).
         let total = laid.lines.len();
@@ -259,6 +259,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         (_, Overlay::Packages(_)) => (t("mode.packages"), Color::Green),
         (_, Overlay::Help { .. }) => (t("mode.help"), Color::Cyan),
         (_, Overlay::Finder(_)) => (t("mode.finder"), Color::Magenta),
+        _ if app.visual.is_some() => (t("mode.visual"), Color::Magenta),
         _ if app.strong_focus => ("STRONG".to_string(), Color::Yellow),
         _ if app.side == Some(Side::Books) => (t("mode.books"), Color::Cyan),
         _ if app.side == Some(Side::Chapters) => (t("mode.chapters"), Color::Cyan),
@@ -430,6 +431,7 @@ const HELP: &[(&str, &str)] = &[
     ("?  F1", "help.help"),
     ("/  n N", "help.search"),
     (":find TEXTO", "help.find"),
+    ("v V  y  Y", "help.visual"),
     ("K", "help.k"),
     ("s", "help.s"),
     ("^h ^j ^k ^l", "help.move"),

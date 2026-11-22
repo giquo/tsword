@@ -98,6 +98,8 @@ pub struct App {
     pub side_book: usize,
     pub side_chapter: u16,
     pub show_strongs: bool,
+    /// Modo visual: versículo donde empezó la selección (mismo capítulo).
+    pub visual: Option<Pos>,
     count: Option<u32>,
     pending: Option<Pending>,
     pub message: Option<(String, bool)>,
@@ -176,6 +178,7 @@ impl App {
             side_book: 0,
             side_chapter: 1,
             show_strongs: saved.strongs,
+            visual: None,
             count: None,
             pending: None,
             message: None,
@@ -1158,6 +1161,10 @@ impl App {
             && self.strong_key(key) {
                 return;
             }
+
+        if self.visual.is_some() && self.visual_key(key) {
+            return;
+        }
         if self.side.is_some() && self.side_key(key) {
             return;
         }
@@ -1279,6 +1286,12 @@ impl App {
                     self.search(&q, !f)
                 }
             }
+            (KeyCode::Char('v' | 'V'), false) if !self.panes.is_empty() => self.visual = Some(self.pos),
+            (KeyCode::Char('Y'), false) => {
+                let (a, n) = (self.pos.verse, self.take_count() as u16);
+                let last = self.verse_nums().into_iter().filter(|&v| v >= a).take(n as usize).last().unwrap_or(a);
+                self.copy_verses(a, last);
+            }
             (KeyCode::Char('K'), false) => self.strong_under_cursor(),
             (KeyCode::Char('s'), false) => self.show_strongs = !self.show_strongs,
             (KeyCode::Char('H'), false) => self.screen_verse(0.0),
@@ -1303,6 +1316,67 @@ impl App {
             _ => {}
         }
         self.count = None;
+        if let Some(a) = self.visual
+            && (a.book, a.chapter) != (self.pos.book, self.pos.chapter) {
+                self.visual = None;
+            }
+    }
+
+    /// Rango seleccionado en modo visual, ordenado.
+    pub fn selection(&self) -> Option<(u16, u16)> {
+        let anchor = self.visual?;
+        if (anchor.book, anchor.chapter) != (self.pos.book, self.pos.chapter) {
+            return None;
+        }
+        let (a, b) = (anchor.verse, self.pos.verse);
+        Some((a.min(b), a.max(b)))
+    }
+
+    /// Teclas propias del modo visual; las demás mueven el cursor.
+    fn visual_key(&mut self, key: KeyEvent) -> bool {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('v' | 'V') => self.visual = None,
+            KeyCode::Char('y' | 'Y') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                if let Some((a, b)) = self.selection() {
+                    self.copy_verses(a, b);
+                }
+                self.visual = None;
+            }
+            KeyCode::Char('o') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                if let Some(a) = self.visual.as_mut() {
+                    std::mem::swap(&mut a.verse, &mut self.pos.verse);
+                    self.load();
+                }
+            }
+            _ => return false,
+        }
+        self.count = None;
+        true
+    }
+
+    /// Copia al portapapeles los versículos `a..=b` del capítulo actual,
+    /// con la referencia al final.
+    fn copy_verses(&mut self, a: u16, b: u16) {
+        let Some(pane) = self.panes.get(self.focus) else { return };
+        let verses: Vec<String> = pane
+            .verses
+            .iter()
+            .filter(|v| v.num >= a && v.num <= b)
+            .map(|v| {
+                let spans: Vec<_> = v.spans.iter().filter(|s| s.style != markup::Style::Heading).cloned().collect();
+                let text = markup::to_plain(&spans, false).split_whitespace().collect::<Vec<_>>().join(" ");
+                if a == b { text } else { format!("{} {text}", v.num) }
+            })
+            .collect();
+        if verses.is_empty() {
+            return;
+        }
+        let book = books::display_name(&pane.bible.sys.books[self.pos.book]);
+        let range = if a == b { a.to_string() } else { format!("{a}-{b}") };
+        let text = format!("{}\n— {book} {}:{range} ({})", verses.join(" "), self.pos.chapter, pane.bible.name());
+        let how = super::clipboard::copy(&text);
+        let n = verses.len().to_string();
+        self.message = Some((tf("tui.copied", &[("n", &n), ("how", &how)]), false));
     }
 
     /// `H` / `M` / `L`: versículo arriba / al medio / abajo de la pantalla.

@@ -160,3 +160,6 @@ side.dict = Diccionario
 side.dict_empty = Pulsa K sobre una palabra para ver su entrada Strong
 mode.books = LIBROS
 mode.chapters = CAPÍTULOS
+mode.visual = VISUAL
+tui.copied = Copiado: {n} versículo(s) ({how})
+help.visual = modo visual: seleccionar versículos, copiar (y) / copiar este versículo (Y, 3Y)

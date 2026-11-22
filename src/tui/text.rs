@@ -117,6 +117,8 @@ pub struct Theme {
     pub verse: Style,
     /// Fondo de la palabra bajo el cursor.
     pub cursor: Style,
+    /// Fondo de los versículos seleccionados en modo visual.
+    pub selection: Style,
 }
 
 impl Default for Theme {
@@ -131,6 +133,7 @@ impl Default for Theme {
             number_current: Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
             verse: Style::new().bg(Color::Rgb(30, 34, 42)),
             cursor: Style::new().bg(Color::Rgb(68, 76, 92)),
+            selection: Style::new().bg(Color::Rgb(58, 52, 86)),
         }
     }
 }
@@ -144,6 +147,7 @@ pub fn layout(
     width: u16,
     show_strongs: bool,
     cursor: (u16, Option<usize>),
+    selection: Option<(u16, u16)>,
     theme: &Theme,
 ) -> Laid {
     let width = (width as usize).max(GUTTER + 10);
@@ -228,7 +232,12 @@ pub fn layout(
         if !line.is_empty() {
             flush(&mut line, &mut lines);
         }
-        if current {
+        let selected = selection.is_some_and(|(a, b)| verse.num >= a && verse.num <= b && verse.num > 0);
+        if selected {
+            for l in &mut lines[first_line..] {
+                l.style = l.style.patch(theme.selection);
+            }
+        } else if current {
             for l in &mut lines[first_line..] {
                 l.style = l.style.patch(theme.verse);
             }
@@ -259,7 +268,7 @@ mod tests {
     fn layout_wraps_and_finds_cursor() {
         let spans = markup::render("uno dos tres cuatro cinco seis siete ocho", Markup::Plain);
         let verses = vec![Verse { num: 1, spans }];
-        let laid = layout(&verses, 20, false, (1, Some(7)), &Theme::default());
+        let laid = layout(&verses, 20, false, (1, Some(7)), None, &Theme::default());
         assert!(laid.lines.len() > 1);
         assert_eq!(laid.cursor_line, laid.lines.len() - 1);
     }
