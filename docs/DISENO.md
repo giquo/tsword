@@ -75,17 +75,16 @@ Las referencias aceptan nombres en español e inglés, abreviaturas, sin importa
 `console-word` sin argumentos abre la TUI, hecha con `ratatui`. Recuerda las versiones abiertas, la posición, los marcadores, el tema y si se muestran los Strong (en `<datos>/state.txt`). Si no hay ninguna Biblia instalada, abre el gestor de paquetes.
 
 ```
-╭ Libros ──────╮╭ Cap. ╮╭ SpaRV1909 · Juan 3 ─────────────────╮╭ Diccionario ─────────╮
-│ Lucas        ││ 2    ││   14 Y como Moisés levantó la      ││ ἀγάπη  agape         │
-│ Juan         ││ 3    ││      serpiente en el desierto...   ││                      │
-│ Hechos       ││ 4    ││ ▌ 16 Porque de tal manera amó Dios ││ from 25; love, i.e.  │
-│ Romanos      ││ 5    ││      al mundo, que ha dado á su    ││ affection or         │
-│ ...          ││ ...  ││      Hijo unigénito...             ││ benevolence...       │
-╰──────────────╯╰──────╯╰────────────────────────────────────╯╰──────────────────────╯
- NORMAL  Juan 3:16  SpaRV1909                                         Strong ✓  es
+ Libros       ░ Cap. ░ SpaRV1909 · Juan 3                 ░ Diccionario
+ Lucas        ░ 2    ░   14 Y como Moisés levantó la      ░ ἀγάπη  agape
+ Juan         ░ 3    ░      serpiente en el desierto...   ░
+ Hechos       ░ 4    ░ ▌ 16 Porque de tal manera amó Dios ░ from 25; love, i.e.
+ Romanos      ░ 5    ░      al mundo, que ha dado á su    ░ affection or
+ ...          ░ ...  ░      Hijo unigénito...             ░ benevolence...
+ NORMAL  Juan 3:16  SpaRV1909                                       Strong ✓  es
 ```
 
-Cuatro columnas: libros, capítulos, lectura y diccionario Strong (siempre visible; `K` lo llena). Los paneles no llevan borde: cada uno tiene un fondo algo más claro que el de la pantalla, que asoma entre ellos; el colorido sale del tema (`:tema`). Cada panel de lectura lleva la versión en el título; `Ctrl-w v` añade otro al lado y `Ctrl-w s` debajo.
+Cuatro columnas: libros, capítulos, lectura y diccionario Strong (siempre visible; `K` lo llena). Los paneles no llevan borde: cada uno tiene un fondo algo más claro que el de la pantalla, que asoma entre ellos (`░` en el dibujo), y el título va en su primera fila; el colorido sale del tema (`:tema`). Cada panel de lectura lleva la versión en el título; `Ctrl-w v` añade otro al lado y `Ctrl-w s` debajo.
 
 ### Keymap (vim motions)
 
