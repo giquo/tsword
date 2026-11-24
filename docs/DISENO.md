@@ -1,6 +1,6 @@
-# The Console Word: diseño
+# tSword: diseño
 
-Biblia para la terminal escrita en Rust. Comando: `console-word`.
+Biblia para la terminal escrita en Rust. Comando: `tsword`.
 
 ## Objetivos
 
@@ -33,14 +33,16 @@ Cada módulo trae un `.conf` con metadatos. De ahí sacamos:
 Los módulos se guardan con la misma estructura que una biblioteca SWORD, así que son compatibles con otros programas:
 
 ```
-~/.local/share/console-word/
+~/.local/share/tsword/
   mods.d/<módulo>.conf
   modules/texts/ztext/<módulo>/{ot,nt}.{bzs,bzv,bzz}
   modules/lexdict/...
-~/.cache/console-word/catalogs/<repo>.tar.gz
+~/.cache/tsword/catalogs/<repo>.tar.gz
 ```
 
-`CONSOLE_WORD_HOME=<dir>` cambia ambas rutas (útil para pruebas).
+`TSWORD_HOME=<dir>` cambia ambas rutas (útil para pruebas).
+
+Antes el programa se llamaba `console-word`: si existen sus carpetas y las de `tsword` no, se mueven solas al arrancar.
 
 ### Lector SWORD propio, en Rust puro
 
@@ -59,20 +61,20 @@ No dependemos de la biblioteca C++ de SWORD. Implementamos:
 ## CLI (etapa 1, ya funciona)
 
 ```
-console-word update                     # descarga catálogos
-console-word search [texto] [-l es] [-s] [-t bible|dictionary|commentary|book|all]
-console-word info SpaRV1909
-console-word install SpaRV1909 StrongsHebrew StrongsGreek
-console-word list | remove <módulo>
-console-word read SpaRV1909 "Juan 3:16-18" [-s]
-console-word strong H7225 | G26
+tsword update                     # descarga catálogos
+tsword search [texto] [-l es] [-s] [-t bible|dictionary|commentary|book|all]
+tsword info SpaRV1909
+tsword install SpaRV1909 StrongsHebrew StrongsGreek
+tsword list | remove <módulo>
+tsword read SpaRV1909 "Juan 3:16-18" [-s]
+tsword strong H7225 | G26
 ```
 
 Las referencias aceptan nombres en español e inglés, abreviaturas, sin importar tildes ni mayúsculas: `Jn 3.16`, `1 Juan 1:9`, `Sal 23`, `Gn 1:31-2:3`, `John.3.16`. Si la abreviatura es ambigua (`Jo`), se listan las opciones.
 
 ## TUI (etapa 2, ya funciona)
 
-`console-word` sin argumentos abre la TUI, hecha con `ratatui`. Recuerda las versiones abiertas y cómo se dividen (al lado o encima), la posición, los marcadores, el tema, si se muestran los Strong y si el diccionario está fijo (en `<datos>/state.txt`). Los versículos resaltados van aparte, en `<datos>/highlights.txt`, por referencia OSIS (`John.3.16=amarillo`): no dependen de la versión, así que un resaltado se ve en todas. Si no hay ninguna Biblia instalada, abre el gestor de paquetes.
+`tsword` sin argumentos abre la TUI, hecha con `ratatui`. Recuerda las versiones abiertas y cómo se dividen (al lado o encima), la posición, los marcadores, el tema, si se muestran los Strong y si el diccionario está fijo (en `<datos>/state.txt`). Los versículos resaltados van aparte, en `<datos>/highlights.txt`, por referencia OSIS (`John.3.16=amarillo`): no dependen de la versión, así que un resaltado se ve en todas. Si no hay ninguna Biblia instalada, abre el gestor de paquetes.
 
 ```
  Libros       ░ Cap. ░ SpaRV1909 · Juan 3                 ░ Diccionario
@@ -144,11 +146,11 @@ Lista los módulos de los catálogos, quitando los bloqueados y los repetidos. A
 
 ## Idioma de la interfaz
 
-Textos en `locales/es.ftl` y `locales/en.ftl` (`clave = texto`, con `{marcadores}`), incrustados en el binario. Por defecto la interfaz está en español. Se cambia con `--ui-lang en` o `CONSOLE_WORD_LANG=en`. Más adelante también se podrá cambiar desde la configuración.
+Textos en `locales/es.ftl` y `locales/en.ftl` (`clave = texto`, con `{marcadores}`), incrustados en el binario. Por defecto la interfaz está en español. Se cambia con `--ui-lang en` o `TSWORD_LANG=en`. Más adelante también se podrá cambiar desde la configuración.
 
 ## Pendientes / ideas
 
 - Diccionario Strong **en español**: SWORD no tiene uno libre. Opciones: buscar uno de dominio público, o generar uno desde los léxicos libres de STEPBible (CC BY) con glosas traducidas.
 - Búsqueda de texto completo (índice local).
-- Archivo de configuración (`~/.config/console-word/config.toml`).
+- Archivo de configuración (`~/.config/tsword/config.toml`).
 - Exportar pasajes (texto / Markdown).

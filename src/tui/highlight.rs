@@ -174,7 +174,7 @@ impl Store {
     }
 
     pub fn save(&self) {
-        let mut out = String::from("# console-word: versículos resaltados (OSIS.capítulo.versículo=color)\n");
+        let mut out = String::from("# tsword: versículos resaltados (OSIS.capítulo.versículo=color)\n");
         if let Some((r, g, b)) = self.user {
             out.push_str(&format!("user=#{r:02x}{g:02x}{b:02x}\n"));
         }

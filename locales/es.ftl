@@ -34,7 +34,7 @@ col.size = TAMAÑO
 col.license = LICENCIA
 col.description = DESCRIPCIÓN
 search.none = No se encontró ningún módulo.
-search.count = {n} módulos (* = instalado). Detalles: console-word info <MÓDULO>
+search.count = {n} módulos (* = instalado). Detalles: tsword info <MÓDULO>
 search.locked = bloqueado
 strong.dict_h = dicc. H
 strong.dict_g = dicc. G
@@ -65,7 +65,7 @@ no = no
 install.start = Instalando {module} desde {repo}…
 install.done = {module} instalado ({size})
 install.some_failed = algunos módulos no se instalaron
-list.empty = No hay módulos instalados. Busca uno con: console-word search
+list.empty = No hay módulos instalados. Busca uno con: tsword search
 remove.done = {module} desinstalado
 
 read.empty = Este módulo no trae texto para ese pasaje.
@@ -75,13 +75,13 @@ ref.syntax = no entiendo la referencia "{ref}"
 ref.range = "{ref}" está fuera de rango
 
 strong.bad_number = "{number}" no es un número Strong (ejemplos: H7225, G25)
-strong.no_dict = no hay un diccionario Strong instalado; prueba: console-word install {module}
+strong.no_dict = no hay un diccionario Strong instalado; prueba: tsword install {module}
 strong.not_found = {number} no está en los diccionarios instalados
 
 error.not_found = no encontrado en el servidor
 error.locked = módulo cifrado; requiere una clave de desbloqueo
-error.no_repo = no existe el repositorio "{repo}" (mira: console-word repos)
-error.no_module = no existe el módulo "{module}" en los catálogos (prueba: console-word update)
+error.no_repo = no existe el repositorio "{repo}" (mira: tsword repos)
+error.no_module = no existe el módulo "{module}" en los catálogos (prueba: tsword update)
 error.not_installed = el módulo "{module}" no está instalado
 error.not_bible = "{module}" no es una Biblia ni un comentario
 error.unsupported = todavía no soportado: {what}

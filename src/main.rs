@@ -1,4 +1,4 @@
-//! console-word: una Biblia para la terminal.
+//! tsword: una Biblia para la terminal.
 
 mod i18n;
 mod paths;
@@ -20,7 +20,7 @@ use sword::text::{self, TextModule};
 use sword::versification;
 
 fn cli() -> Command {
-    Command::new("console-word")
+    Command::new("tsword")
         .version(env!("CARGO_PKG_VERSION"))
         .about(t("cli.about"))
         .arg(
@@ -106,12 +106,13 @@ fn cli() -> Command {
 }
 
 fn main() -> ExitCode {
-    // Al cortar la salida (`console-word search | head`) se termina en
+    // Al cortar la salida (`tsword search | head`) se termina en
     // silencio en lugar de fallar al escribir.
     #[cfg(unix)]
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
+    paths::migrate_old_dirs();
     // El idioma tiene que conocerse antes de armar la ayuda de clap.
     let args: Vec<String> = std::env::args().collect();
     let ui = args
@@ -143,7 +144,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("console-word: {e}");
+            eprintln!("tsword: {e}");
             ExitCode::FAILURE
         }
     }

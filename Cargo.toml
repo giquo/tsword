@@ -1,5 +1,5 @@
 [package]
-name = "console-word"
+name = "tsword"
 version = "0.0.1"
 edition = "2024"
 description = "Una Biblia para la terminal, con traducciones libres y números Strong"

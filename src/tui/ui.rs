@@ -121,7 +121,7 @@ fn panel_bg(focused: bool) -> Color {
 
 fn draw_panes(f: &mut Frame, app: &mut App, area: Rect, bounds: Rect) {
     if app.panes.is_empty() {
-        let inner = panel(f, area, bounds, title(" The Console Word ".into(), false), theme::current().panel);
+        let inner = panel(f, area, bounds, title(" tSword ".into(), false), theme::current().panel);
         let p = Paragraph::new(vec![Line::raw(""), Line::raw(t("tui.install_first"))]).centered();
         f.render_widget(p, inner);
         return;

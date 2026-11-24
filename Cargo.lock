@@ -249,21 +249,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "console-word"
-version = "0.0.1"
-dependencies = [
- "clap",
- "deunicode",
- "dirs",
- "flate2",
- "libc",
- "ratatui",
- "tar",
- "unicode-width",
- "ureq",
-]
-
-[[package]]
 name = "convert_case"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1948,6 +1933,21 @@ checksum = "abc840c238154d58f9e86b2792261edfde565a17696e1cda1a449de27979801a"
 dependencies = [
  "displaydoc",
  "zerovec",
+]
+
+[[package]]
+name = "tsword"
+version = "0.0.1"
+dependencies = [
+ "clap",
+ "deunicode",
+ "dirs",
+ "flate2",
+ "libc",
+ "ratatui",
+ "tar",
+ "unicode-width",
+ "ureq",
 ]
 
 [[package]]

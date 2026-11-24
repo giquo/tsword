@@ -54,7 +54,7 @@ pub fn load() -> Saved {
 }
 
 pub fn save(s: &Saved) {
-    let mut out = String::from("# console-word: estado de la TUI\n");
+    let mut out = String::from("# tsword: estado de la TUI\n");
     out.push_str(&format!("modules={}\n", s.modules.join(",")));
     if let Some(l) = &s.layout {
         out.push_str(&format!("layout={l}\n"));
