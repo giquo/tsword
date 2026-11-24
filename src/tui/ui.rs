@@ -7,8 +7,9 @@ use ratatui::widgets::{Block, Cell, Clear, Paragraph, Row, Table, TableState, Wr
 use ratatui::Frame;
 use unicode_width::UnicodeWidthStr;
 
-use super::app::{Align, App, Mode, Overlay, Side, ThemePicker};
+use super::app::{Align, App, HighlightMenu, Mode, Overlay, Side, ThemePicker};
 use super::finder::{self, Finder, Hit};
+use super::highlight;
 use super::packages::Packages;
 use super::text;
 use super::theme::{self, Palette};
@@ -69,6 +70,9 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
     draw_status(f, app, status);
     draw_cmdline(f, app, cmdline);
+    if let Some(menu) = app.highlight_menu() {
+        draw_highlight_menu(f, menu, reader);
+    }
 
     match &mut app.overlay {
         Overlay::Packages(p) => draw_packages(f, p, main),
@@ -145,7 +149,8 @@ fn draw_panes(f: &mut Frame, app: &mut App, area: Rect, bounds: Rect) {
             continue;
         }
         let word = if i == app.focus { pane.word } else { None };
-        let laid = text::layout(&pane.verses, inner.width.saturating_sub(1), app.show_strongs, (pos.verse, word), if i == app.focus { app.selection() } else { None }, &theme);
+        let marks = app.verse_marks(i, pos);
+        let laid = text::layout(&pane.verses, inner.width.saturating_sub(1), app.show_strongs, (pos.verse, word), if i == app.focus { app.selection() } else { None }, &marks, &theme);
 
         // Que el cursor quede visible (o alineado, tras zz/zt/zb).
         let total = laid.lines.len();
@@ -322,6 +327,44 @@ fn draw_cmdline(f: &mut Frame, app: &App, area: Rect) {
     }
 }
 
+/// El cuadro de `r`: cada color con su número, pintado como se verá.
+fn draw_highlight_menu(f: &mut Frame, menu: HighlightMenu, area: Rect) {
+    let HighlightMenu { verses: n, common, user } = menu;
+    let pal = theme::current();
+    let key = Style::new().fg(pal.accent).add_modifier(Modifier::BOLD);
+    let dim = Style::new().fg(pal.dim);
+    let mut lines = vec![Line::raw("")];
+    for (i, m) in highlight::MARKS.iter().enumerate() {
+        let name = format!(" {:<10}", m.name());
+        let mut row = vec![
+            Span::styled(format!("  {} ", i + 1), key),
+            Span::styled(name, Style::new().fg(pal.fg).patch(pal.hl.style(*m, user))),
+        ];
+        if common == Some(*m) {
+            // Ya lo tienen: pulsarlo lo quita.
+            row.push(Span::styled(format!(" ✓ {}", t("hl.remove")), dim));
+        }
+        lines.push(Line::from(row));
+    }
+    lines.push(Line::raw(""));
+    lines.push(Line::from(vec![Span::styled("  x ", key), Span::styled(format!(" {}", t("hl.remove")), dim)]));
+    lines.push(Line::from(vec![Span::styled("  Esc", key), Span::styled(format!(" {}", t("hl.cancel")), dim)]));
+
+    let head = format!(" {} ", tf("hl.title", &[("n", &n)]));
+    let w = (head.width() as u16 + 2).max(28).min(area.width);
+    let h = (lines.len() as u16 + 1).min(area.height);
+    // Abajo a la derecha del texto, como una ventanita de vim.
+    let rect = Rect {
+        x: area.right().saturating_sub(w + 2).max(area.x),
+        y: area.bottom().saturating_sub(h + 1).max(area.y),
+        width: w,
+        height: h,
+    };
+    f.render_widget(Clear, rect);
+    let inner = panel(f, rect, rect, title(head, true), pal.overlay);
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
 fn centered(area: Rect, w_pct: u16, h_pct: u16) -> Rect {
     let w = (area.width * w_pct / 100).max(40.min(area.width));
     let h = (area.height * h_pct / 100).max(10.min(area.height));
@@ -446,6 +489,8 @@ const HELP: &[(&str, &str)] = &[
     ("/  n N", "help.search"),
     (":find TEXTO", "help.find"),
     ("v V  y  Y", "help.visual"),
+    ("r1-5  ra rz rv rn ru  rx", "help.highlight"),
+    (":hl COLOR  :hl user #RRGGBB", "help.hl_cmd"),
     ("K", "help.k"),
     ("gd  :set nodict", "help.dict"),
     ("s", "help.s"),
@@ -642,7 +687,7 @@ fn draw_theme_preview(f: &mut Frame, pal: &Palette, p: &ThemePicker, show_strong
     let rect = body.inner(Margin::new(1, 1));
     let head = Span::styled(p.label.clone(), Style::new().fg(pal.accent).add_modifier(Modifier::BOLD));
     let inner = panel_in(f, pal, rect, rect, head, pal.panel_focus).inner(Margin::new(2, 0));
-    let laid = text::layout(&p.sample, inner.width.saturating_sub(1), show_strongs, (23, Some(4)), None, &pal.text());
+    let laid = text::layout(&p.sample, inner.width.saturating_sub(1), show_strongs, (23, Some(4)), None, &Default::default(), &pal.text());
     let lines: Vec<Line> = std::iter::once(Line::raw("")).chain(laid.lines).collect();
     f.render_widget(Paragraph::new(lines), inner);
 

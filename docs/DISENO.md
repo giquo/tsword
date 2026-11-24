@@ -72,7 +72,7 @@ Las referencias aceptan nombres en español e inglés, abreviaturas, sin importa
 
 ## TUI (etapa 2, ya funciona)
 
-`console-word` sin argumentos abre la TUI, hecha con `ratatui`. Recuerda las versiones abiertas, la posición, los marcadores, el tema, si se muestran los Strong y si el diccionario está fijo (en `<datos>/state.txt`). Si no hay ninguna Biblia instalada, abre el gestor de paquetes.
+`console-word` sin argumentos abre la TUI, hecha con `ratatui`. Recuerda las versiones abiertas y cómo se dividen (al lado o encima), la posición, los marcadores, el tema, si se muestran los Strong y si el diccionario está fijo (en `<datos>/state.txt`). Los versículos resaltados van aparte, en `<datos>/highlights.txt`, por referencia OSIS (`John.3.16=amarillo`): no dependen de la versión, así que un resaltado se ve en todas. Si no hay ninguna Biblia instalada, abre el gestor de paquetes.
 
 ```
  Libros       ░ Cap. ░ SpaRV1909 · Juan 3                 ░ Diccionario
@@ -111,6 +111,7 @@ Cuatro columnas: libros, capítulos, lectura y diccionario Strong (`K` lo llena;
 | en Libros / Capítulos | `j`/`k` mover, `gg`/`G` (`5G`), `Enter` o `l` elegir (libro → capítulos → lectura), `h` volver, `Esc` salir |
 | `Ctrl-w q` / `Ctrl-w o` | cerrar este panel / dejar solo este |
 | `gv` | pasar a la siguiente versión instalada |
+| `r` + color | abre un cuadro con los colores y su número; resalta la selección del modo visual o el versículo actual (`3r1`: este y los dos siguientes): `1`/`a` amarillo, `2`/`z` azul, `3`/`v` verde, `4`/`n` naranja, `5`/`u` propio, `x` quitar. El mismo color otra vez lo quita. Los colores salen del tema: una tonalidad apagada para temas oscuros y otra pastel para claros |
 | `m{a-z}` / `'{a-z}` / `''` | poner marcador / ir al marcador / volver al salto anterior |
 | `Ctrl-o` / `Ctrl-i` (Tab) | historial de saltos: atrás / adelante |
 | `gp` | gestor de paquetes |
@@ -127,6 +128,8 @@ Cuatro columnas: libros, capítulos, lectura y diccionario Strong (`K` lo llena;
 | `:vs MÓDULO` / `:sp MÓDULO` | abrir una versión al lado / debajo |
 | `:close`, `:only` | cerrar el panel / dejar solo este |
 | `:strong G26` | buscar un número Strong |
+| `:hl COLOR`, `:hl x` | resaltar (amarillo, azul, verde, naranja, user) / quitar el resaltado de la selección o el versículo |
+| `:hl user #RRGGBB` | elegir el color propio (`user`) |
 | `:set strongs`, `:set nostrongs`, `:set strongs!` | mostrar / ocultar / alternar los Strong |
 | `:set dict`, `:set nodict`, `:set dict!` | mostrar / ocultar / alternar el panel del diccionario |
 | `:pkg` | gestor de paquetes |

@@ -109,6 +109,67 @@ impl Node {
         }
     }
 
+    /// Texto para `state.txt`: `2`, `r(0,1)`, `c(0,r(1,2))`… (`r` al lado,
+    /// `c` encima).
+    pub fn encode(&self) -> String {
+        match self {
+            Node::Leaf(i) => i.to_string(),
+            Node::Split(dir, kids) => {
+                let kids: Vec<String> = kids.iter().map(Node::encode).collect();
+                format!("{}({})", if *dir == Dir::Row { 'r' } else { 'c' }, kids.join(","))
+            }
+        }
+    }
+
+    /// Lee lo que da `encode`. Solo vale si sus hojas son exactamente los
+    /// paneles `0..n`.
+    pub fn decode(s: &str, n: usize) -> Option<Node> {
+        fn node(s: &mut &str) -> Option<Node> {
+            *s = s.trim_start();
+            let dir = match s.chars().next()? {
+                'r' => Dir::Row,
+                'c' => Dir::Col,
+                _ => {
+                    let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+                    let i = s[..end].parse().ok()?;
+                    *s = &s[end..];
+                    return Some(Node::Leaf(i));
+                }
+            };
+            *s = s[1..].strip_prefix('(')?;
+            let mut kids = Vec::new();
+            loop {
+                kids.push(node(s)?);
+                *s = s.trim_start();
+                match s.chars().next()? {
+                    ',' => *s = &s[1..],
+                    ')' => {
+                        *s = &s[1..];
+                        break;
+                    }
+                    _ => return None,
+                }
+            }
+            (kids.len() >= 2).then_some(Node::Split(dir, kids))
+        }
+        let mut rest = s;
+        let tree = node(&mut rest)?;
+        if !rest.trim().is_empty() {
+            return None;
+        }
+        let mut leaves = Vec::new();
+        tree.leaves(&mut leaves);
+        leaves.sort_unstable();
+        (leaves == (0..n).collect::<Vec<_>>()).then_some(tree)
+    }
+
+    fn leaves(&self, out: &mut Vec<usize>) {
+        match self {
+            Node::Leaf(i) => out.push(*i),
+            Node::Split(_, kids) => kids.iter().for_each(|k| k.leaves(out)),
+        }
+    }
+
     /// Rectángulo de cada panel dentro de `area`, por índice.
     pub fn rects(&self, area: Rect, n: usize) -> Vec<Rect> {
         let mut out = vec![Rect::default(); n];
@@ -182,6 +243,22 @@ mod tests {
         assert_eq!(n, Node::row(2));
         n.remove(1);
         assert_eq!(n, Node::Leaf(0));
+    }
+
+    #[test]
+    fn encode_roundtrip() {
+        let mut n = Node::Leaf(0);
+        n.split(0, Dir::Col);
+        n.split(1, Dir::Row); // 0 / (1 | 2)
+        let s = n.encode();
+        assert_eq!(s, "c(0,r(1,2))");
+        assert_eq!(Node::decode(&s, 3), Some(n));
+        assert_eq!(Node::decode("0", 1), Some(Node::Leaf(0)));
+        // Hojas que no son 0..n, o texto roto.
+        assert_eq!(Node::decode("c(0,1)", 3), None);
+        assert_eq!(Node::decode("c(0,0)", 2), None);
+        assert_eq!(Node::decode("c(0,1", 2), None);
+        assert_eq!(Node::decode("c(0)", 1), None);
     }
 
     #[test]

@@ -1,6 +1,8 @@
 //! Partir un versículo en palabras y acomodarlas en líneas del ancho del
 //! panel, con el cursor de palabra y los números Strong.
 
+use std::collections::BTreeMap;
+
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
@@ -131,12 +133,15 @@ const GUTTER: usize = 5;
 
 /// Acomoda los versículos en líneas de `width` columnas. `cursor` es
 /// (número de versículo, palabra); la palabra `None` no se resalta.
+/// `marks` da el estilo de los versículos resaltados (como un marcador:
+/// solo el texto, no el número ni el resto de la línea).
 pub fn layout(
     verses: &[Verse],
     width: u16,
     show_strongs: bool,
     cursor: (u16, Option<usize>),
     selection: Option<(u16, u16)>,
+    marks: &BTreeMap<u16, Style>,
     theme: &Theme,
 ) -> Laid {
     let width = (width as usize).max(GUTTER + 10);
@@ -146,6 +151,7 @@ pub fn layout(
 
     for verse in verses {
         let current = verse.num == cursor.0;
+        let mark = marks.get(&verse.num).copied().filter(|_| verse.num > 0);
         let number_style = if current { theme.number_current } else { theme.number };
         let mut line: Vec<Span<'static>> = Vec::new();
         let mut used = GUTTER;
@@ -192,11 +198,13 @@ pub fn layout(
                         used = GUTTER;
                     }
                     let is_heading = *style == MStyle::Heading;
+                    let mark = mark.filter(|_| !is_heading);
                     if line.is_empty() {
                         // El número va en la primera línea que no es título.
                         line.push(gutter(&mut numbered, is_heading));
                     } else if *space {
-                        line.push(Span::raw(" "));
+                        // El espacio entre dos palabras resaltadas, también.
+                        line.push(Span::styled(" ", mark.unwrap_or_default()));
                         used += 1;
                     }
                     let mut st = match style {
@@ -205,6 +213,9 @@ pub fn layout(
                         MStyle::Added => theme.added,
                         MStyle::Heading => theme.heading,
                     };
+                    if let Some(m) = mark {
+                        st = st.patch(m);
+                    }
                     if current && cursor.1 == Some(word_idx) {
                         st = st.patch(theme.cursor);
                         cursor_line = lines.len();
@@ -257,8 +268,21 @@ mod tests {
     fn layout_wraps_and_finds_cursor() {
         let spans = markup::render("uno dos tres cuatro cinco seis siete ocho", Markup::Plain);
         let verses = vec![Verse { num: 1, spans }];
-        let laid = layout(&verses, 20, false, (1, Some(7)), None, &Theme::default());
+        let laid = layout(&verses, 20, false, (1, Some(7)), None, &BTreeMap::new(), &Theme::default());
         assert!(laid.lines.len() > 1);
         assert_eq!(laid.cursor_line, laid.lines.len() - 1);
+    }
+
+    #[test]
+    fn marks_paint_words_not_gutter() {
+        use ratatui::style::Color;
+        let spans = markup::render("uno dos", Markup::Plain);
+        let verses = vec![Verse { num: 1, spans }];
+        let mark = Style::new().bg(Color::Rgb(1, 2, 3));
+        let marks = BTreeMap::from([(1, mark)]);
+        let laid = layout(&verses, 40, false, (2, None), None, &marks, &Theme::default());
+        let spans = &laid.lines[0].spans;
+        assert_eq!(spans[0].style.bg, None); // número
+        assert!(spans[1..].iter().all(|s| s.style.bg == Some(Color::Rgb(1, 2, 3))));
     }
 }

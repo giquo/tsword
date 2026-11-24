@@ -4,8 +4,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
+use ratatui::style::Style;
 
 use super::finder::{self, Finder};
+use super::highlight::{self, Mark};
 use super::packages::{Outcome, Packages};
 use super::split::{self, Dir, Node};
 use super::state;
@@ -65,6 +67,14 @@ pub struct ThemePicker {
     pub reference: String,
 }
 
+/// Lo que muestra el cuadro de `r` (ver [`App::highlight_menu`]).
+pub struct HighlightMenu {
+    pub verses: usize,
+    /// Color que ya tienen todos esos versículos.
+    pub common: Option<Mark>,
+    pub user: Option<(u8, u8, u8)>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Align {
     Center,
@@ -81,6 +91,8 @@ enum Pending {
     Mark,
     GotoMark,
     Window,
+    /// `r`: falta el color; lleva la cuenta (`3r1`).
+    Highlight(u32),
 }
 
 /// Columna lateral con foco: lista de libros o de capítulos.
@@ -124,6 +136,8 @@ pub struct App {
     pending: Option<Pending>,
     pub message: Option<(String, bool)>,
     marks: BTreeMap<char, String>,
+    /// Versículos resaltados, comunes a todas las versiones.
+    highlights: highlight::Store,
     jumps: Vec<String>,
     jump_idx: usize,
     last_search: Option<(String, bool)>,
@@ -207,6 +221,7 @@ impl App {
             pending: None,
             message: None,
             marks: saved.marks,
+            highlights: highlight::Store::load(),
             jumps: Vec::new(),
             jump_idx: 0,
             last_search: None,
@@ -251,7 +266,13 @@ impl App {
                 }
             }
         }
-        app.layout = Node::row(app.panes.len());
+        // La división guardada, si se abrieron todos los paneles que había.
+        app.layout = saved
+            .layout
+            .as_deref()
+            .filter(|_| app.panes.len() == saved.modules.len())
+            .and_then(|l| Node::decode(l, app.panes.len()))
+            .unwrap_or_else(|| Node::row(app.panes.len()));
         if app.panes.is_empty() {
             app.overlay = Overlay::Packages(Box::new(Packages::new()));
             app.message = Some((t("tui.install_first"), false));
@@ -268,6 +289,7 @@ impl App {
         let group = (0..self.panes.len()).find(|&i| self.panes[i].linked).unwrap_or(self.focus);
         state::save(&state::Saved {
             modules: self.panes.iter().map(|p| p.bible.name().to_string()).collect(),
+            layout: (!self.panes.is_empty()).then(|| self.layout.encode()),
             pos: (!self.panes.is_empty()).then(|| key(group)),
             free: (0..self.panes.len()).filter(|&i| !self.panes[i].linked).map(|i| (i, key(i))).collect(),
             strongs: self.show_strongs,
@@ -874,6 +896,7 @@ impl App {
                 }
             }
             "find" | "fi" | "buscar" => self.open_finder(arg),
+            "hl" | "highlight" | "resaltar" | "res" => self.highlight_command(arg),
             "noh" | "nohlsearch" => self.message = None,
             "lang" => match i18n::Lang::parse(arg) {
                 Some(l) => {
@@ -1095,6 +1118,7 @@ impl App {
                 Pending::Mark => "m",
                 Pending::GotoMark => "'",
                 Pending::Window => "^W",
+                Pending::Highlight(_) => "r",
             });
         }
         s
@@ -1186,9 +1210,18 @@ impl App {
                             installed_bibles().iter().map(|c| c.name.to_lowercase()).collect();
                         let before = self.panes.len();
                         self.store();
-                        self.panes.retain(|p| installed.contains(&p.bible.name().to_lowercase()));
+                        // De atrás hacia adelante, para que los índices del
+                        // árbol sigan valiendo.
+                        for i in (0..before).rev() {
+                            if !installed.contains(&self.panes[i].bible.name().to_lowercase()) {
+                                self.panes.remove(i);
+                                self.layout.remove(i);
+                            }
+                        }
+                        if self.panes.is_empty() {
+                            self.layout = Node::default();
+                        }
                         if self.panes.len() != before {
-                            self.layout = Node::row(self.panes.len());
                             self.focus = 0;
                             if let Some(p) = self.panes.first() {
                                 self.pos = p.pos;
@@ -1365,6 +1398,9 @@ impl App {
             (KeyCode::Char('['), false) => self.pending = Some(Pending::OpenBracket),
             (KeyCode::Char(']'), false) => self.pending = Some(Pending::CloseBracket),
             (KeyCode::Char('m'), false) => self.pending = Some(Pending::Mark),
+            (KeyCode::Char('r'), false) if !self.panes.is_empty() => {
+                self.pending = Some(Pending::Highlight(self.count.unwrap_or(1).max(1)));
+            }
             (KeyCode::Char('\'') | KeyCode::Char('`'), false) => self.pending = Some(Pending::GotoMark),
             (KeyCode::Char(':'), false) => {
                 self.count = None;
@@ -1448,6 +1484,89 @@ impl App {
         }
         self.count = None;
         true
+    }
+
+    /// Estilo de cada versículo resaltado del panel `i`, que muestra `pos`.
+    pub fn verse_marks(&self, i: usize, pos: Pos) -> BTreeMap<u16, Style> {
+        let Some(pane) = self.panes.get(i) else { return BTreeMap::new() };
+        let tones = theme::current().hl;
+        let osis = pane.bible.sys.books[pos.book].osis;
+        pane.verses
+            .iter()
+            .filter_map(|v| {
+                let m = self.highlights.get(&format!("{osis}.{}.{}", pos.chapter, v.num))?;
+                Some((v.num, tones.style(m, self.highlights.user)))
+            })
+            .collect()
+    }
+
+    /// Versículos a los que se aplica `r`: la selección del modo visual, o
+    /// el actual y los `n - 1` siguientes.
+    fn highlight_keys(&self, n: u32) -> Vec<String> {
+        if self.panes.is_empty() {
+            return Vec::new();
+        }
+        let (a, b) = self.selection().unwrap_or_else(|| {
+            let a = self.pos.verse;
+            let last = self.verse_nums().into_iter().filter(|&v| v >= a).take(n as usize).last().unwrap_or(a);
+            (a, last)
+        });
+        self.verse_nums()
+            .into_iter()
+            .filter(|&v| v >= a && v <= b)
+            .map(|verse| self.pos_key(Pos { verse, ..self.pos }))
+            .collect()
+    }
+
+    /// Mientras se espera el color tras `r`: cuántos versículos se van a
+    /// resaltar, el color que ya tienen todos (si hay uno) y el propio.
+    pub fn highlight_menu(&self) -> Option<HighlightMenu> {
+        let Some(Pending::Highlight(n)) = self.pending else { return None };
+        let keys = self.highlight_keys(n);
+        let first = keys.first().and_then(|k| self.highlights.get(k));
+        let common = first.filter(|&m| keys.iter().all(|k| self.highlights.get(k) == Some(m)));
+        Some(HighlightMenu { verses: keys.len(), common, user: self.highlights.user })
+    }
+
+    /// Resalta (o, con `None`, quita el resaltado de) los versículos de
+    /// [`Self::highlight_keys`]. Si ya tenían todos ese color, se lo quita.
+    fn highlight(&mut self, mark: Option<Mark>, n: u32) {
+        let keys = self.highlight_keys(n);
+        self.visual = None;
+        if keys.is_empty() {
+            return;
+        }
+        let on = self.highlights.apply(&keys, mark);
+        self.highlights.save();
+        let count = keys.len().to_string();
+        self.message = Some(match (on, mark) {
+            (true, Some(m)) => (tf("hl.applied", &[("color", &m.name()), ("n", &count)]), false),
+            _ => (tf("hl.removed", &[("n", &count)]), false),
+        });
+    }
+
+    /// `:hl COLOR`, `:hl x` (quitar) y `:hl user #rrggbb`.
+    fn highlight_command(&mut self, arg: &str) {
+        let mut words = arg.split_whitespace();
+        let (name, rest) = (words.next().unwrap_or(""), words.next());
+        match name {
+            "" => self.message = Some((t("hl.usage"), false)),
+            "x" | "no" | "none" | "off" | "borrar" | "quitar" => self.highlight(None, 1),
+            name => match (Mark::parse(name), rest) {
+                (Some(Mark::User), Some(hex)) => match highlight::parse_hex(hex) {
+                    Some(rgb) => {
+                        self.highlights.user = Some(rgb);
+                        self.highlights.save();
+                        // Solo cambia el color: los versículos que ya lo
+                        // tenían se ven con el nuevo.
+                        self.message = Some((tf("hl.user_set", &[("hex", &hex)]), false));
+                    }
+                    None => self.message = Some((tf("hl.bad_hex", &[("hex", &hex)]), true)),
+                },
+                (Some(m), _) => self.highlight(Some(m), 1),
+                (None, _) => self.message = Some((tf("hl.unknown", &[("name", &name)]), true)),
+            },
+        }
     }
 
     /// Copia al portapapeles los versículos `a..=b` del capítulo actual,
@@ -1581,6 +1700,17 @@ impl App {
                         self.align = Some(Align::Center);
                     }
                     None => self.message = Some((tf("mark.unset", &[("mark", &c)]), true)),
+                }
+            }
+            (Pending::Highlight(n), c) => {
+                self.message = None;
+                match c {
+                    'x' | 'd' | '0' => self.highlight(None, n),
+                    c => {
+                        if let Some(m) = Mark::from_key(c) {
+                            self.highlight(Some(m), n)
+                        }
+                    }
                 }
             }
             (Pending::Window, c) => {

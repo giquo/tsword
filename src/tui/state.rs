@@ -1,5 +1,5 @@
 //! Lo que la TUI recuerda entre sesiones (`<datos>/state.txt`): versión,
-//! posición, paneles, marcadores y opciones. Formato `clave=valor`.
+//! posición, paneles y cómo se dividen, marcadores y opciones. Formato `clave=valor`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -10,6 +10,8 @@ use crate::paths;
 pub struct Saved {
     /// Módulos abiertos (uno por panel).
     pub modules: Vec<String>,
+    /// Cómo se dividen los paneles (`split::Node::encode`).
+    pub layout: Option<String>,
     /// Posición de los paneles enlazados, como `OSIS.capítulo.versículo`.
     pub pos: Option<String>,
     /// Posición de cada panel suelto (`free.N=`), por índice en `modules`.
@@ -35,6 +37,7 @@ pub fn load() -> Saved {
         match k.trim() {
             "modules" => s.modules = v.split(',').map(str::to_string).filter(|m| !m.is_empty()).collect(),
             "pos" => s.pos = Some(v),
+            "layout" => s.layout = Some(v),
             "strongs" => s.strongs = v == "1",
             "dict" => s.dict = v == "1",
             "theme" => s.theme = Some(v),
@@ -53,6 +56,9 @@ pub fn load() -> Saved {
 pub fn save(s: &Saved) {
     let mut out = String::from("# console-word: estado de la TUI\n");
     out.push_str(&format!("modules={}\n", s.modules.join(",")));
+    if let Some(l) = &s.layout {
+        out.push_str(&format!("layout={l}\n"));
+    }
     if let Some(p) = &s.pos {
         out.push_str(&format!("pos={p}\n"));
     }
