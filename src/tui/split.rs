@@ -109,6 +109,61 @@ impl Node {
         }
     }
 
+    /// La distribución como texto, para guardarla: `0`, `r(0,1)` (lado a
+    /// lado), `c(0,r(1,2))` (uno encima del otro)...
+    pub fn encode(&self) -> String {
+        match self {
+            Node::Leaf(i) => i.to_string(),
+            Node::Split(dir, kids) => {
+                let d = if *dir == Dir::Row { 'r' } else { 'c' };
+                let inner: Vec<String> = kids.iter().map(Node::encode).collect();
+                format!("{d}({})", inner.join(","))
+            }
+        }
+    }
+
+    /// Lee lo que escribe `encode`. Solo acepta una distribución con los
+    /// paneles `0..n`, cada uno una vez.
+    pub fn decode(s: &str, n: usize) -> Option<Node> {
+        let mut rest = s.trim();
+        let node = Node::parse(&mut rest)?;
+        if !rest.is_empty() {
+            return None;
+        }
+        let mut leaves = Vec::new();
+        node.leaves(&mut leaves);
+        leaves.sort_unstable();
+        (leaves == (0..n).collect::<Vec<_>>()).then_some(node)
+    }
+
+    fn parse(s: &mut &str) -> Option<Node> {
+        let dir = match s.chars().next()? {
+            'r' => Dir::Row,
+            'c' => Dir::Col,
+            _ => {
+                let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+                let i = s[..end].parse().ok()?;
+                *s = &s[end..];
+                return Some(Node::Leaf(i));
+            }
+        };
+        *s = s[1..].strip_prefix('(')?;
+        let mut kids = vec![Node::parse(s)?];
+        while let Some(r) = s.strip_prefix(',') {
+            *s = r;
+            kids.push(Node::parse(s)?);
+        }
+        *s = s.strip_prefix(')')?;
+        (kids.len() >= 2).then_some(Node::Split(dir, kids))
+    }
+
+    fn leaves(&self, out: &mut Vec<usize>) {
+        match self {
+            Node::Leaf(i) => out.push(*i),
+            Node::Split(_, kids) => kids.iter().for_each(|k| k.leaves(out)),
+        }
+    }
+
     /// Rectángulo de cada panel dentro de `area`, por índice.
     pub fn rects(&self, area: Rect, n: usize) -> Vec<Rect> {
         let mut out = vec![Rect::default(); n];
@@ -182,6 +237,20 @@ mod tests {
         assert_eq!(n, Node::row(2));
         n.remove(1);
         assert_eq!(n, Node::Leaf(0));
+    }
+
+    #[test]
+    fn encode_and_decode() {
+        let mut n = Node::Leaf(0);
+        n.split(0, Dir::Row);
+        n.split(1, Dir::Col); // 0 | (1 / 2)
+        assert_eq!(n.encode(), "r(0,c(1,2))");
+        assert_eq!(Node::decode("r(0,c(1,2))", 3), Some(n));
+        assert_eq!(Node::decode("0", 1), Some(Node::Leaf(0)));
+        assert_eq!(Node::decode("r(0,c(1,2))", 2), None);
+        assert_eq!(Node::decode("r(0,0)", 2), None);
+        assert_eq!(Node::decode("r(0", 1), None);
+        assert_eq!(Node::decode("", 1), None);
     }
 
     #[test]

@@ -91,6 +91,9 @@ pub enum Side {
 }
 
 pub struct StrongView {
+    /// Números y palabra de la entrada (para guardarla entre sesiones).
+    pub numbers: Vec<String>,
+    pub word: Option<String>,
     pub title: String,
     pub body: String,
     pub scroll: usize,
@@ -206,10 +209,10 @@ impl App {
             count: None,
             pending: None,
             message: None,
-            marks: saved.marks,
-            jumps: Vec::new(),
-            jump_idx: 0,
-            last_search: None,
+            marks: saved.marks.clone(),
+            jump_idx: saved.jump_idx.min(saved.jumps.len()),
+            jumps: saved.jumps.clone(),
+            last_search: saved.search.clone(),
             lexicons: HashMap::new(),
             packages: None,
             quit: false,
@@ -229,6 +232,7 @@ impl App {
                         if let Some(pos) = free.or(saved.pos.as_ref()).and_then(|k| parse_in(&p.bible, k)) {
                             p.pos = pos;
                         }
+                        p.scroll = saved.scroll.get(&si).copied().unwrap_or(0);
                         app.panes.push(p)
                     }
                     Err(e) => app.message = Some((format!("{name}: {e}"), true)),
@@ -251,30 +255,69 @@ impl App {
                 }
             }
         }
-        app.layout = Node::row(app.panes.len());
+        // La distribución, el foco y el scroll solo valen si se abrieron
+        // todos los paneles guardados.
+        let complete = app.panes.len() == saved.modules.len();
+        app.layout = saved
+            .layout
+            .as_deref()
+            .filter(|_| complete)
+            .and_then(|l| Node::decode(l, app.panes.len()))
+            .unwrap_or_else(|| Node::row(app.panes.len()));
         if app.panes.is_empty() {
             app.overlay = Overlay::Packages(Box::new(Packages::new()));
             app.message = Some((t("tui.install_first"), false));
         } else {
-            app.pos = app.panes[0].pos;
+            if complete && saved.focus < app.panes.len() {
+                app.focus = saved.focus;
+            }
+            app.pos = app.panes[app.focus].pos;
             app.load();
+            if complete {
+                // Todo queda donde estaba: sin recentrar el texto.
+                app.align = None;
+                app.panes[app.focus].word = saved.word;
+            } else {
+                app.panes.iter_mut().for_each(|p| p.scroll = 0);
+            }
+        }
+        if !saved.strong.is_empty() {
+            // Sin mensajes de error al arrancar si ya no está el diccionario.
+            let msg = app.message.take();
+            app.show_strong(&saved.strong, saved.strong_word.as_deref());
+            app.message = msg;
+            if let Some(v) = &mut app.strong {
+                v.scroll = saved.strong_scroll;
+            }
         }
         app
     }
 
-    pub fn save(&self) {
+    /// Lo que se guarda entre sesiones.
+    pub fn snapshot(&self) -> state::Saved {
         let key = |i: usize| key_in(&self.panes[i].bible, self.pane_pos(i));
         // `pos` es la de los paneles enlazados (o la del foco si no hay).
         let group = (0..self.panes.len()).find(|&i| self.panes[i].linked).unwrap_or(self.focus);
-        state::save(&state::Saved {
+        let strong = self.strong.as_ref();
+        state::Saved {
             modules: self.panes.iter().map(|p| p.bible.name().to_string()).collect(),
+            layout: (!self.panes.is_empty()).then(|| self.layout.encode()),
+            focus: self.focus,
             pos: (!self.panes.is_empty()).then(|| key(group)),
             free: (0..self.panes.len()).filter(|&i| !self.panes[i].linked).map(|i| (i, key(i))).collect(),
+            scroll: self.panes.iter().enumerate().map(|(i, p)| (i, p.scroll)).collect(),
+            word: self.panes.get(self.focus).and_then(|p| p.word),
             strongs: self.show_strongs,
             dict: self.show_dict,
-            marks: self.marks.clone(),
             theme: Some(theme::current().key.to_string()),
-        });
+            strong: strong.map(|v| v.numbers.clone()).unwrap_or_default(),
+            strong_word: strong.and_then(|v| v.word.clone()),
+            strong_scroll: strong.map_or(0, |v| v.scroll),
+            marks: self.marks.clone(),
+            jumps: self.jumps.clone(),
+            jump_idx: self.jump_idx,
+            search: self.last_search.clone(),
+        }
     }
 
     // ── Posiciones ────────────────────────────────────────────────────
@@ -650,7 +693,13 @@ impl App {
             Some(w) => format!("{} · {}", w.trim_matches(|c: char| !c.is_alphanumeric()), numbers.join(" ")),
             None => numbers.join(" "),
         };
-        self.strong = Some(StrongView { title, body: body.trim_end().to_string(), scroll: 0 });
+        self.strong = Some(StrongView {
+            numbers: numbers.to_vec(),
+            word: word.map(str::to_string),
+            title,
+            body: body.trim_end().to_string(),
+            scroll: 0,
+        });
     }
 
     fn strong_under_cursor(&mut self) {

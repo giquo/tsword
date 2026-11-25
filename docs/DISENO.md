@@ -72,7 +72,9 @@ Las referencias aceptan nombres en español e inglés, abreviaturas, sin importa
 
 ## TUI (etapa 2, ya funciona)
 
-`console-word` sin argumentos abre la TUI, hecha con `ratatui`. Recuerda las versiones abiertas, la posición, los marcadores, el tema, si se muestran los Strong y si el diccionario está fijo (en `<datos>/state.txt`). Si no hay ninguna Biblia instalada, abre el gestor de paquetes.
+`console-word` sin argumentos abre la TUI, hecha con `ratatui`. Si no hay ninguna Biblia instalada, abre el gestor de paquetes.
+
+Al volver a abrirla, todo queda como estaba: versiones, distribución de los paneles (`Ctrl-w v` / `Ctrl-w s`), cuáles están sueltos y dónde, el panel con foco, el desplazamiento de cada uno, la palabra bajo el cursor, la entrada abierta en el panel Strong, los marcadores, el historial de saltos, la última búsqueda, el tema, si se muestran los Strong y si el diccionario está fijo. Todo se guarda en `<datos>/state.txt` en cuanto cambia (escribiendo primero un archivo temporal), así que se conserva aunque se cierre la ventana de la terminal sin `:q`.
 
 ```
  Libros       ░ Cap. ░ SpaRV1909 · Juan 3                 ░ Diccionario
@@ -138,6 +140,17 @@ Cuatro columnas: libros, capítulos, lectura y diccionario Strong (`K` lo llena;
 Lista los módulos de los catálogos, quitando los bloqueados y los repetidos. Arranca filtrado por el idioma de la interfaz.
 
 `j`/`k` mover · `/` filtrar (una palabra que es un código de idioma, como `es` o `grc`, filtra por idioma; las demás buscan en el nombre y la descripción) · `s` solo con Strong · `t` tipo (Biblias / diccionarios / todo) · `Enter` instalar (en segundo plano) · `x` quitar · `u` actualizar catálogos · `q` cerrar.
+
+## Temas
+
+Por ahora solo temas oscuros, en `src/tui/theme.rs`:
+
+- `terminal` (por defecto): los colores y el fondo de la terminal.
+- Nightfox: `nightfox`, `duskfox`, `nordfox`, `terafox`, `carbonfox`.
+- Catppuccin: `catppuccin-mocha`, `catppuccin-macchiato`, `catppuccin-frappe`.
+- Tokyo Night: `tokyonight-night`, `tokyonight-storm`, `tokyonight-moon`.
+
+`:colo tokyonight` o `:colo catppuccin` eligen el primero de la familia. Con un tema, toda la pantalla usa su fondo; hace falta una terminal con color verdadero (24 bits).
 
 ## Idioma de la interfaz
 

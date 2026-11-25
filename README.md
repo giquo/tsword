@@ -15,6 +15,8 @@ console-word        # abre la TUI (? o F1 muestra las teclas)
 
 `j`/`k` versículo · `{`/`}` capítulo · `[[`/`]]` libro · `:Jn 3:16` ir a · `/` buscar · `w`/`W` palabra · `K` Strong · `gd` diccionario · `s` mostrar Strong · `Ctrl-w v` paralelo · `Ctrl-w b` enlazar/soltar panel · `gp` paquetes · `:tema` colores · `:q` salir.
 
+Al volver a abrirla, la TUI queda exactamente como se dejó: paneles, versículos, panel Strong y tema.
+
 ## CLI
 
 ```sh

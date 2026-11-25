@@ -1,75 +1,196 @@
-//! Lo que la TUI recuerda entre sesiones (`<datos>/state.txt`): versión,
-//! posición, paneles, marcadores y opciones. Formato `clave=valor`.
+//! Lo que la TUI recuerda entre sesiones (`<datos>/state.txt`): versiones,
+//! distribución de los paneles, posiciones, foco, panel Strong, marcadores,
+//! historial de saltos y opciones. Formato `clave=valor`.
+//!
+//! Se guarda mientras la TUI está abierta (cuando algo cambia) y al salir,
+//! así que también sobrevive a cerrar la ventana de la terminal.
 
 use std::collections::BTreeMap;
 use std::fs;
 
 use crate::paths;
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone, PartialEq)]
 pub struct Saved {
     /// Módulos abiertos (uno por panel).
     pub modules: Vec<String>,
+    /// Distribución de los paneles (ver `split::Node::encode`).
+    pub layout: Option<String>,
+    /// Panel con foco.
+    pub focus: usize,
     /// Posición de los paneles enlazados, como `OSIS.capítulo.versículo`.
     pub pos: Option<String>,
     /// Posición de cada panel suelto (`free.N=`), por índice en `modules`.
     pub free: BTreeMap<usize, String>,
+    /// Primera línea visible de cada panel (`scroll.N=`).
+    pub scroll: BTreeMap<usize, usize>,
+    /// Palabra bajo el cursor en el panel con foco.
+    pub word: Option<usize>,
     pub strongs: bool,
     /// Diccionario fijo en pantallas anchas.
     pub dict: bool,
-    pub marks: BTreeMap<char, String>,
     /// Clave del tema de colores.
     pub theme: Option<String>,
+    /// Entrada abierta en el panel Strong: números, palabra y desplazamiento.
+    pub strong: Vec<String>,
+    pub strong_word: Option<String>,
+    pub strong_scroll: usize,
+    pub marks: BTreeMap<char, String>,
+    /// Historial de saltos (`Ctrl-o` / `Ctrl-i`) y dónde se está en él.
+    pub jumps: Vec<String>,
+    pub jump_idx: usize,
+    /// Última búsqueda con `/` (`true`) o `?` (`false`).
+    pub search: Option<(String, bool)>,
 }
 
 fn path() -> std::path::PathBuf {
     paths::data_dir().join("state.txt")
 }
 
-pub fn load() -> Saved {
-    let mut s = Saved { strongs: false, dict: true, ..Default::default() };
-    let Ok(text) = fs::read_to_string(path()) else { return s };
+fn list(v: &str) -> Vec<String> {
+    v.split(',').map(str::to_string).filter(|m| !m.is_empty()).collect()
+}
+
+pub fn parse(text: &str) -> Saved {
+    let mut s = Saved { dict: true, ..Default::default() };
+    let mut search_forward = true;
     for line in text.lines() {
         let Some((k, v)) = line.split_once('=') else { continue };
         let v = v.trim().to_string();
         match k.trim() {
-            "modules" => s.modules = v.split(',').map(str::to_string).filter(|m| !m.is_empty()).collect(),
+            "modules" => s.modules = list(&v),
+            "layout" => s.layout = Some(v),
+            "focus" => s.focus = v.parse().unwrap_or(0),
             "pos" => s.pos = Some(v),
+            "word" => s.word = v.parse().ok(),
             "strongs" => s.strongs = v == "1",
             "dict" => s.dict = v == "1",
             "theme" => s.theme = Some(v),
+            "strong" => s.strong = list(&v),
+            "strong.word" => s.strong_word = Some(v),
+            "strong.scroll" => s.strong_scroll = v.parse().unwrap_or(0),
+            "jumps" => s.jumps = list(&v),
+            "jump_idx" => s.jump_idx = v.parse().unwrap_or(0),
+            // La búsqueda se guarda tal cual, con sus espacios.
+            "search" => s.search = Some((line.split_once('=').map(|x| x.1).unwrap_or("").to_string(), true)),
+            "search.forward" => search_forward = v == "1",
             k => {
                 if let Some(i) = k.strip_prefix("free.").and_then(|i| i.parse().ok()) {
                     s.free.insert(i, v);
+                } else if let Some(i) = k.strip_prefix("scroll.").and_then(|i| i.parse().ok()) {
+                    s.scroll.insert(i, v.parse().unwrap_or(0));
                 } else if let Some(c) = k.strip_prefix("mark.").and_then(|m| m.chars().next()) {
                     s.marks.insert(c, v);
                 }
             }
         }
     }
+    if let Some(q) = &mut s.search {
+        q.1 = search_forward;
+    }
     s
 }
 
-pub fn save(s: &Saved) {
+pub fn load() -> Saved {
+    parse(&fs::read_to_string(path()).unwrap_or_default())
+}
+
+pub fn encode(s: &Saved) -> String {
     let mut out = String::from("# console-word: estado de la TUI\n");
-    out.push_str(&format!("modules={}\n", s.modules.join(",")));
+    let mut put = |k: &str, v: &dyn std::fmt::Display| out.push_str(&format!("{k}={v}\n"));
+    put("modules", &s.modules.join(","));
+    if let Some(l) = &s.layout {
+        put("layout", l);
+    }
+    put("focus", &s.focus);
     if let Some(p) = &s.pos {
-        out.push_str(&format!("pos={p}\n"));
+        put("pos", p);
     }
     for (i, p) in &s.free {
-        out.push_str(&format!("free.{i}={p}\n"));
+        put(&format!("free.{i}"), p);
     }
-    out.push_str(&format!("strongs={}\n", u8::from(s.strongs)));
-    out.push_str(&format!("dict={}\n", u8::from(s.dict)));
+    for (i, n) in &s.scroll {
+        put(&format!("scroll.{i}"), n);
+    }
+    if let Some(w) = s.word {
+        put("word", &w);
+    }
+    put("strongs", &u8::from(s.strongs));
+    put("dict", &u8::from(s.dict));
     if let Some(t) = &s.theme {
-        out.push_str(&format!("theme={t}\n"));
+        put("theme", t);
+    }
+    if !s.strong.is_empty() {
+        put("strong", &s.strong.join(","));
+        if let Some(w) = &s.strong_word {
+            put("strong.word", w);
+        }
+        put("strong.scroll", &s.strong_scroll);
     }
     for (c, p) in &s.marks {
-        out.push_str(&format!("mark.{c}={p}\n"));
+        put(&format!("mark.{c}"), p);
     }
+    if !s.jumps.is_empty() {
+        put("jumps", &s.jumps.join(","));
+        put("jump_idx", &s.jump_idx);
+    }
+    if let Some((q, fwd)) = &s.search
+        && !q.contains('\n')
+    {
+        put("search", q);
+        put("search.forward", &u8::from(*fwd));
+    }
+    out
+}
+
+/// Escribe el estado; primero en un archivo temporal, para no dejar uno a
+/// medias si el programa muere a mitad de camino.
+pub fn write(text: &str) {
     let p = path();
     if let Some(dir) = p.parent() {
         let _ = fs::create_dir_all(dir);
     }
-    let _ = fs::write(p, out);
+    let tmp = p.with_extension("txt.tmp");
+    if fs::write(&tmp, text).is_ok() {
+        let _ = fs::rename(&tmp, &p);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trip() {
+        let mut s = Saved {
+            modules: vec!["RVR1960".into(), "KJV".into()],
+            layout: Some("c(0,1)".into()),
+            focus: 1,
+            pos: Some("John.3.16".into()),
+            word: Some(4),
+            strongs: true,
+            dict: false,
+            theme: Some("bosque".into()),
+            strong: vec!["G26".into(), "G25".into()],
+            strong_word: Some("amor".into()),
+            strong_scroll: 3,
+            jumps: vec!["Gen.1.1".into(), "Rom.8.28".into()],
+            jump_idx: 1,
+            search: Some(("de tal manera ".into(), false)),
+            ..Default::default()
+        };
+        s.free.insert(1, "Rom.11.33".into());
+        s.scroll.insert(0, 12);
+        s.marks.insert('a', "Ps.23.1".into());
+        assert_eq!(parse(&encode(&s)), s);
+    }
+
+    #[test]
+    fn old_files_still_load() {
+        let s = parse("modules=RVR1960\npos=Rom.9.23\nstrongs=0\n");
+        assert_eq!(s.modules, ["RVR1960"]);
+        assert_eq!(s.layout, None);
+        assert_eq!(s.focus, 0);
+        assert!(s.dict);
+    }
 }
