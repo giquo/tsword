@@ -96,7 +96,7 @@ pub fn load() -> Saved {
 }
 
 pub fn encode(s: &Saved) -> String {
-    let mut out = String::from("# console-word: estado de la TUI\n");
+    let mut out = String::from("# tsword: estado de la TUI\n");
     let mut put = |k: &str, v: &dyn std::fmt::Display| out.push_str(&format!("{k}={v}\n"));
     put("modules", &s.modules.join(","));
     if let Some(l) = &s.layout {

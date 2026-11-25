@@ -34,7 +34,7 @@ col.size = SIZE
 col.license = LICENSE
 col.description = DESCRIPTION
 search.none = No modules found.
-search.count = {n} modules (* = installed). Details: console-word info <MODULE>
+search.count = {n} modules (* = installed). Details: tsword info <MODULE>
 search.locked = locked
 strong.dict_h = dict. H
 strong.dict_g = dict. G
@@ -65,7 +65,7 @@ no = no
 install.start = Installing {module} from {repo}…
 install.done = {module} installed ({size})
 install.some_failed = some modules were not installed
-list.empty = No modules installed. Find one with: console-word search
+list.empty = No modules installed. Find one with: tsword search
 remove.done = {module} uninstalled
 
 read.empty = This module has no text for that passage.
@@ -75,13 +75,13 @@ ref.syntax = cannot understand the reference "{ref}"
 ref.range = "{ref}" is out of range
 
 strong.bad_number = "{number}" is not a Strong's number (examples: H7225, G25)
-strong.no_dict = no Strong's dictionary installed; try: console-word install {module}
+strong.no_dict = no Strong's dictionary installed; try: tsword install {module}
 strong.not_found = {number} is not in the installed dictionaries
 
 error.not_found = not found on the server
 error.locked = encrypted module; needs an unlock key
-error.no_repo = no repository named "{repo}" (see: console-word repos)
-error.no_module = no module "{module}" in the catalogs (try: console-word update)
+error.no_repo = no repository named "{repo}" (see: tsword repos)
+error.no_module = no module "{module}" in the catalogs (try: tsword update)
 error.not_installed = module "{module}" is not installed
 error.not_bible = "{module}" is not a Bible or commentary
 error.unsupported = not supported yet: {what}
@@ -178,3 +178,19 @@ theme.carbon = Charcoal
 help.dict = show / hide the dictionary panel
 dict.shown = Dictionary: shown
 dict.hidden = Dictionary: hidden (K opens it)
+hl.amarillo = yellow
+hl.azul = blue
+hl.verde = green
+hl.naranja = orange
+hl.user = custom
+hl.applied = Highlighted in {color}: {n} verse(s)
+hl.removed = Highlight removed: {n} verse(s)
+hl.unknown = Unknown color: {name} (yellow, blue, green, orange, user)
+hl.bad_hex = Invalid color: {hex} (use #rrggbb)
+hl.user_set = Custom color: {hex}
+hl.usage = :hl yellow|blue|green|orange|user · :hl x removes · :hl user #rrggbb picks the custom one
+help.highlight = highlight the selection or the verse (3r1: three); the same color again removes it
+help.hl_cmd = highlight with a command / pick the custom color
+hl.title = Highlight {n} verse(s)
+hl.remove = remove
+hl.cancel = cancel

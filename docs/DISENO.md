@@ -1,6 +1,6 @@
-# The Console Word: diseño
+# tSword: diseño
 
-Biblia para la terminal escrita en Rust. Comando: `console-word`.
+Biblia para la terminal escrita en Rust. Comando: `tsword`.
 
 ## Objetivos
 
@@ -33,14 +33,16 @@ Cada módulo trae un `.conf` con metadatos. De ahí sacamos:
 Los módulos se guardan con la misma estructura que una biblioteca SWORD, así que son compatibles con otros programas:
 
 ```
-~/.local/share/console-word/
+~/.local/share/tsword/
   mods.d/<módulo>.conf
   modules/texts/ztext/<módulo>/{ot,nt}.{bzs,bzv,bzz}
   modules/lexdict/...
-~/.cache/console-word/catalogs/<repo>.tar.gz
+~/.cache/tsword/catalogs/<repo>.tar.gz
 ```
 
-`CONSOLE_WORD_HOME=<dir>` cambia ambas rutas (útil para pruebas).
+`TSWORD_HOME=<dir>` cambia ambas rutas (útil para pruebas).
+
+Antes el programa se llamaba `console-word`: si existen sus carpetas y las de `tsword` no, se mueven solas al arrancar.
 
 ### Lector SWORD propio, en Rust puro
 
@@ -59,22 +61,24 @@ No dependemos de la biblioteca C++ de SWORD. Implementamos:
 ## CLI (etapa 1, ya funciona)
 
 ```
-console-word update                     # descarga catálogos
-console-word search [texto] [-l es] [-s] [-t bible|dictionary|commentary|book|all]
-console-word info SpaRV1909
-console-word install SpaRV1909 StrongsHebrew StrongsGreek
-console-word list | remove <módulo>
-console-word read SpaRV1909 "Juan 3:16-18" [-s]
-console-word strong H7225 | G26
+tsword update                     # descarga catálogos
+tsword search [texto] [-l es] [-s] [-t bible|dictionary|commentary|book|all]
+tsword info SpaRV1909
+tsword install SpaRV1909 StrongsHebrew StrongsGreek
+tsword list | remove <módulo>
+tsword read SpaRV1909 "Juan 3:16-18" [-s]
+tsword strong H7225 | G26
 ```
 
 Las referencias aceptan nombres en español e inglés, abreviaturas, sin importar tildes ni mayúsculas: `Jn 3.16`, `1 Juan 1:9`, `Sal 23`, `Gn 1:31-2:3`, `John.3.16`. Si la abreviatura es ambigua (`Jo`), se listan las opciones.
 
 ## TUI (etapa 2, ya funciona)
 
-`console-word` sin argumentos abre la TUI, hecha con `ratatui`. Si no hay ninguna Biblia instalada, abre el gestor de paquetes.
+`tsword` sin argumentos abre la TUI, hecha con `ratatui`. Si no hay ninguna Biblia instalada, abre el gestor de paquetes.
 
 Al volver a abrirla, todo queda como estaba: versiones, distribución de los paneles (`Ctrl-w v` / `Ctrl-w s`), cuáles están sueltos y dónde, el panel con foco, el desplazamiento de cada uno, la palabra bajo el cursor, la entrada abierta en el panel Strong, los marcadores, el historial de saltos, la última búsqueda, el tema, si se muestran los Strong y si el diccionario está fijo. Todo se guarda en `<datos>/state.txt` en cuanto cambia (escribiendo primero un archivo temporal), así que se conserva aunque se cierre la ventana de la terminal sin `:q`.
+
+Los versículos resaltados van aparte, en `<datos>/highlights.txt`, por referencia OSIS (`John.3.16=amarillo`): no dependen de la versión, así que un resaltado se ve en todas.
 
 ```
  Libros       ░ Cap. ░ SpaRV1909 · Juan 3                 ░ Diccionario
@@ -113,6 +117,7 @@ Cuatro columnas: libros, capítulos, lectura y diccionario Strong (`K` lo llena;
 | en Libros / Capítulos | `j`/`k` mover, `gg`/`G` (`5G`), `Enter` o `l` elegir (libro → capítulos → lectura), `h` volver, `Esc` salir |
 | `Ctrl-w q` / `Ctrl-w o` | cerrar este panel / dejar solo este |
 | `gv` | pasar a la siguiente versión instalada |
+| `r` + color | abre un cuadro con los colores y su número; resalta la selección del modo visual o el versículo actual (`3r1`: este y los dos siguientes): `1`/`a` amarillo, `2`/`z` azul, `3`/`v` verde, `4`/`n` naranja, `5`/`u` propio, `x` quitar. El mismo color otra vez lo quita. Los colores salen del tema: una tonalidad apagada para temas oscuros y otra pastel para claros |
 | `m{a-z}` / `'{a-z}` / `''` | poner marcador / ir al marcador / volver al salto anterior |
 | `Ctrl-o` / `Ctrl-i` (Tab) | historial de saltos: atrás / adelante |
 | `gp` | gestor de paquetes |
@@ -129,6 +134,8 @@ Cuatro columnas: libros, capítulos, lectura y diccionario Strong (`K` lo llena;
 | `:vs MÓDULO` / `:sp MÓDULO` | abrir una versión al lado / debajo |
 | `:close`, `:only` | cerrar el panel / dejar solo este |
 | `:strong G26` | buscar un número Strong |
+| `:hl COLOR`, `:hl x` | resaltar (amarillo, azul, verde, naranja, user) / quitar el resaltado de la selección o el versículo |
+| `:hl user #RRGGBB` | elegir el color propio (`user`) |
 | `:set strongs`, `:set nostrongs`, `:set strongs!` | mostrar / ocultar / alternar los Strong |
 | `:set dict`, `:set nodict`, `:set dict!` | mostrar / ocultar / alternar el panel del diccionario |
 | `:pkg` | gestor de paquetes |
@@ -154,11 +161,11 @@ Por ahora solo temas oscuros, en `src/tui/theme.rs`:
 
 ## Idioma de la interfaz
 
-Textos en `locales/es.ftl` y `locales/en.ftl` (`clave = texto`, con `{marcadores}`), incrustados en el binario. Por defecto la interfaz está en español. Se cambia con `--ui-lang en` o `CONSOLE_WORD_LANG=en`. Más adelante también se podrá cambiar desde la configuración.
+Textos en `locales/es.ftl` y `locales/en.ftl` (`clave = texto`, con `{marcadores}`), incrustados en el binario. Por defecto la interfaz está en español. Se cambia con `--ui-lang en` o `TSWORD_LANG=en`. Más adelante también se podrá cambiar desde la configuración.
 
 ## Pendientes / ideas
 
 - Diccionario Strong **en español**: SWORD no tiene uno libre. Opciones: buscar uno de dominio público, o generar uno desde los léxicos libres de STEPBible (CC BY) con glosas traducidas.
 - Búsqueda de texto completo (índice local).
-- Archivo de configuración (`~/.config/console-word/config.toml`).
+- Archivo de configuración (`~/.config/tsword/config.toml`).
 - Exportar pasajes (texto / Markdown).

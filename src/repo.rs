@@ -91,7 +91,7 @@ fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(15))
         .timeout_read(Duration::from_secs(60))
-        .user_agent(concat!("console-word/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("tsword/", env!("CARGO_PKG_VERSION")))
         .build()
 }
 

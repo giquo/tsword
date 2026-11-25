@@ -51,11 +51,11 @@ fn parse(src: &'static str) -> HashMap<&'static str, String> {
 }
 
 /// Idioma de la interfaz: el pedido con `--ui-lang`, si no
-/// `CONSOLE_WORD_LANG`, y español por defecto.
+/// `TSWORD_LANG`, y español por defecto.
 pub fn init(explicit: Option<&str>) {
     let lang = explicit
         .and_then(Lang::parse)
-        .or_else(|| std::env::var("CONSOLE_WORD_LANG").ok().as_deref().and_then(Lang::parse))
+        .or_else(|| std::env::var("TSWORD_LANG").ok().as_deref().and_then(Lang::parse))
         .unwrap_or(Lang::Es);
     let _ = CATALOG.set(Catalog {
         lang,

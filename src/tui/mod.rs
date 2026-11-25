@@ -3,6 +3,7 @@
 mod app;
 mod clipboard;
 mod finder;
+mod highlight;
 mod packages;
 mod split;
 mod state;

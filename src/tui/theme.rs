@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ratatui::style::{Color, Modifier, Style};
 
+use super::highlight::{self, Tones};
 use super::text;
 use crate::i18n::t;
 
@@ -36,6 +37,8 @@ pub struct Palette {
     pub heading: Color,
     pub jesus: Color,
     pub strong: Color,
+    /// Colores de resaltado: `highlight::DARK` o `highlight::LIGHT`.
+    pub hl: &'static Tones,
 }
 
 impl Palette {
@@ -84,6 +87,7 @@ pub const THEMES: &[Palette] = &[
         heading: Color::Cyan,
         jesus: Color::Red,
         strong: Color::Yellow,
+        hl: &highlight::DARK,
     },
     Palette {
         key: "bosque",
@@ -103,6 +107,7 @@ pub const THEMES: &[Palette] = &[
         heading: rgb(214, 190, 120),
         jesus: rgb(228, 120, 110),
         strong: rgb(160, 190, 120),
+        hl: &highlight::DARK,
     },
     Palette {
         key: "oceano",
@@ -122,6 +127,7 @@ pub const THEMES: &[Palette] = &[
         heading: rgb(150, 176, 250),
         jesus: rgb(240, 128, 128),
         strong: rgb(120, 176, 206),
+        hl: &highlight::DARK,
     },
     Palette {
         key: "vino",
@@ -141,6 +147,7 @@ pub const THEMES: &[Palette] = &[
         heading: rgb(232, 192, 120),
         jesus: rgb(255, 120, 120),
         strong: rgb(204, 150, 172),
+        hl: &highlight::DARK,
     },
     Palette {
         key: "sepia",
@@ -160,6 +167,7 @@ pub const THEMES: &[Palette] = &[
         heading: rgb(204, 184, 112),
         jesus: rgb(222, 110, 90),
         strong: rgb(194, 162, 110),
+        hl: &highlight::DARK,
     },
     // Alto contraste: negro puro y grises neutros.
     Palette {
@@ -180,6 +188,7 @@ pub const THEMES: &[Palette] = &[
         heading: rgb(120, 200, 255),
         jesus: rgb(255, 92, 92),
         strong: rgb(206, 206, 120),
+        hl: &highlight::DARK,
     },
 ];
 
