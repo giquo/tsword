@@ -120,6 +120,7 @@ Paneles de lectura y diccionario Strong (`K` lo llena; en pantallas anchas está
 | `Ctrl-w q` / `Ctrl-w o` | cerrar este panel / dejar solo este |
 | `:set dict=derecha` / `izquierda` / `abajo` | dónde va el diccionario (se recuerda; en pantallas estrechas va abajo) |
 | `:about` | logo, versión y licencia |
+| `/` + `G26` / `H430` | versículos con ese número Strong, sus traducciones y los libros donde más sale; `Enter` en el panel Strong abre lo mismo |
 | `?` / `F1` | ayuda por secciones: `/` busca, `h`/`l` pliegan y abren, `Enter` ejecuta la tecla |
 | `gv` / `gb` / `gc` | selector de versión / libro / capítulo del panel con foco |
 | `:v` + `Tab` | menú con las versiones instaladas (también en `:vs`, `:sp` y `:tema`) |

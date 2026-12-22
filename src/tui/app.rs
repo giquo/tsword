@@ -7,7 +7,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 
-use super::finder::{Finder, Index};
+use super::finder::{self, Finder, Index};
 use super::help::{self, Help};
 use super::highlight::{self, Mark};
 use super::packages::{Outcome, Packages};
@@ -716,6 +716,29 @@ impl App {
         let dicts: Vec<Conf> = repo::installed().into_iter().filter(|c| c.strong_dict().is_some()).collect();
         let mut body = String::new();
         let mut missing_dict = None;
+        // Primero, cómo se tradujo en una Biblia en el idioma de la interfaz.
+        if let Some(source) = self.strong_source() {
+            self.ensure_index(source.clone());
+            match self.indexes.get(&source) {
+                Some(index) => {
+                    for number in numbers {
+                        let stats = index.stats(number);
+                        if stats.times == 0 {
+                            continue;
+                        }
+                        body.push_str(&format!("── {number} · {source} ──\n"));
+                        body.push_str(&format!("{}\n\n", stats.words_line(12)));
+                        body.push_str(&tf("strong.times", &[("times", &stats.times), ("verses", &stats.verses)]));
+                        body.push('\n');
+                        body.push_str(&tf("strong.most", &[("books", &stats.books_line(5))]));
+                        body.push('\n');
+                        body.push_str(&t("strong.see_all"));
+                        body.push_str("\n\n");
+                    }
+                }
+                None => body.push_str(&format!("{}\n\n", tf("finder.indexing", &[("module", &source)]))),
+            }
+        }
         for number in numbers {
             let prefix = number.chars().next().unwrap_or('H');
             let mine: Vec<&Conf> = dicts.iter().filter(|c| c.strong_dict() == Some(prefix)).collect();
@@ -756,6 +779,20 @@ impl App {
             body: body.trim_end().to_string(),
             scroll: 0,
         });
+    }
+
+    /// La Biblia de la que salen las traducciones: con Strong y en el idioma
+    /// de la interfaz, prefiriendo la Reina-Valera 1909 y luego la del panel.
+    fn strong_source(&self) -> Option<String> {
+        let ui = i18n::lang().code();
+        let mine: Vec<Conf> =
+            installed_bibles().into_iter().filter(|c| c.has_strongs() && c.lang().starts_with(ui)).collect();
+        let focused = self.main().map(|b| b.name());
+        mine.iter()
+            .find(|c| c.name.contains("1909"))
+            .or_else(|| mine.iter().find(|c| Some(c.name.as_str()) == focused))
+            .or_else(|| mine.first())
+            .map(|c| c.name.clone())
     }
 
     fn strong_under_cursor(&mut self) {
@@ -824,7 +861,13 @@ impl App {
             return;
         };
         let versions: Vec<String> = installed_bibles().into_iter().map(|c| c.name).collect();
-        let version = versions.iter().position(|v| *v == current).unwrap_or(0);
+        // Un número Strong se busca en una versión que los traiga.
+        let tagged = installed_bibles().iter().any(|c| c.name == current && c.has_strongs());
+        let wanted = match self.strong_source() {
+            Some(source) if !tagged && finder::strong_query(query).is_some() => source,
+            _ => current,
+        };
+        let version = versions.iter().position(|v| *v == wanted).unwrap_or(0);
         self.overlay = Overlay::Finder(Box::new(Finder::new(query.trim().to_string(), versions, version)));
         self.load_index();
     }
@@ -870,7 +913,14 @@ impl App {
         let name = fd.version_name().to_string();
         fd.index = self.indexes.get(&name).cloned();
         fd.refresh();
-        if fd.index.is_some() || self.indexing.contains(&name) {
+        if fd.index.is_none() {
+            self.ensure_index(name);
+        }
+    }
+
+    /// Arma en otro hilo el índice de `name`, si no está ni en camino.
+    fn ensure_index(&mut self, name: String) {
+        if self.indexes.contains_key(&name) || self.indexing.contains(&name) {
             return;
         }
         let Some(conf) = installed_bibles().into_iter().find(|c| c.name == name) else { return };
@@ -899,7 +949,19 @@ impl App {
                 fd.index = Some(index.clone());
                 fd.refresh();
             }
-            self.indexes.insert(name, index);
+            self.indexes.insert(name.clone(), index);
+            // El panel Strong esperaba este índice para sus traducciones.
+            if self.strong_source().is_some_and(|s| s == name)
+                && let Some(view) = &self.strong
+            {
+                let (numbers, word, scroll) = (view.numbers.clone(), view.word.clone(), view.scroll);
+                let message = self.message.take();
+                self.show_strong(&numbers, word.as_deref());
+                self.message = message;
+                if let Some(view) = &mut self.strong {
+                    view.scroll = scroll;
+                }
+            }
         }
     }
 
@@ -957,8 +1019,26 @@ impl App {
             (KeyCode::Char(c), false) => {
                 fd.query.push(c);
                 fd.refresh();
+                if finder::strong_query(&fd.query).is_some() {
+                    self.use_tagged_version();
+                }
             }
             _ => {}
+        }
+    }
+
+    /// Al teclear un número Strong en una versión que no los trae, se pasa a
+    /// una que sí.
+    fn use_tagged_version(&mut self) {
+        let Some(source) = self.strong_source() else { return };
+        let bibles = installed_bibles();
+        let Overlay::Finder(fd) = &mut self.overlay else { return };
+        if bibles.iter().any(|c| c.name == fd.version_name() && c.has_strongs()) {
+            return;
+        }
+        if let Some(i) = fd.versions.iter().position(|v| *v == source) {
+            fd.version = i;
+            self.load_index();
         }
     }
 
@@ -976,10 +1056,17 @@ impl App {
             return;
         }
         self.goto(pos, false);
+        self.align = Some(Align::Center);
+        if let Some(number) = finder::strong_query(&query) {
+            // El cursor en la palabra de ese número; `n` / `N` siguen con la
+            // búsqueda de texto anterior.
+            let word = self.focused_words().iter().position(|(_, n)| n.contains(&number));
+            self.panes[self.focus].word = word;
+            return;
+        }
         let first = norm(query.split_whitespace().next().unwrap_or(""));
         let word = self.focused_words().iter().position(|(w, _)| norm(w).contains(&first));
         self.panes[self.focus].word = word;
-        self.align = Some(Align::Center);
         self.last_search = Some((query, true));
     }
 
@@ -2051,6 +2138,12 @@ impl App {
     fn strong_key(&mut self, key: KeyEvent) -> bool {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let half = (self.view_height / 2).max(1);
+        // `Enter`: los versículos donde sale el número de la entrada.
+        if key.code == KeyCode::Enter {
+            let Some(number) = self.strong.as_ref().and_then(|v| v.numbers.first().cloned()) else { return false };
+            self.open_finder(&number);
+            return true;
+        }
         let Some(view) = &mut self.strong else { return false };
         match (key.code, ctrl) {
             (KeyCode::Char('j') | KeyCode::Down, false) => view.scroll += self.count.take().unwrap_or(1) as usize,

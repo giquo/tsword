@@ -592,6 +592,8 @@ fn draw_finder(f: &mut Frame, fd: &mut Finder, area: Rect) {
         tf("finder.indexing", &[("module", &fd.version_name())])
     } else if fd.query.trim().is_empty() {
         t("finder.start")
+    } else if finder::strong_query(&fd.query).is_some() && fd.index.as_ref().is_some_and(|i| !i.tagged()) {
+        tf("finder.untagged", &[("module", &fd.version_name())])
     } else if fd.hits.is_empty() {
         tf("finder.none", &[("text", &fd.query)])
     } else {
@@ -599,10 +601,12 @@ fn draw_finder(f: &mut Frame, fd: &mut Finder, area: Rect) {
     };
     let hint = t(if fd.normal { "finder.hint_normal" } else { "finder.hint" });
     let stacked = summary.width() + 2 + hint.width() > usize::from(inner.width);
-    let [qline, vline, _, body, footer] = Layout::vertical([
+    // Con un número Strong, bajo las versiones van sus traducciones y los
+    // libros donde más sale.
+    let [qline, vline, info, body, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
-        Constraint::Length(1),
+        Constraint::Length(if fd.stats.is_some() { 4 } else { 1 }),
         Constraint::Min(1),
         Constraint::Length(if stacked { 2 } else { 1 }),
     ])
@@ -639,6 +643,14 @@ fn draw_finder(f: &mut Frame, fd: &mut Finder, area: Rect) {
     f.render_widget(Paragraph::new(Line::from(spans)).scroll((0, shift)), vline);
 
     let dim = Style::new().fg(pal.dim);
+    if let Some(stats) = &fd.stats {
+        let lines = vec![
+            Line::raw(""),
+            Line::styled(stats.words_line(12), Style::new().fg(pal.accent)),
+            Line::styled(tf("strong.most", &[("books", &stats.books_line(6))]), dim),
+        ];
+        f.render_widget(Paragraph::new(lines), info);
+    }
     let [left, right] = if stacked {
         Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(footer)
     } else {
@@ -712,7 +724,7 @@ fn draw_finder_preview(f: &mut Frame, index: &Index, hit: u32, query: &str, area
             from = lines.len();
         }
         let prefix = format!("{num} ");
-        let marks = finder::find_marks(plain, query);
+        let marks = index.marks(i, query);
         lines.extend(wrap_marked(&prefix, plain, &marks, body.width as usize).into_iter().map(|l| l.style(base)));
         if i == hit {
             to = lines.len();

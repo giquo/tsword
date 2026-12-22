@@ -58,6 +58,7 @@ pub const SECTIONS: &[(&str, &[Entry])] = &[
         &[
             ("K", "help.k", "K"),
             (":strong G26", "help.strong", ":strong "),
+            ("/ G26", "help.strong_search", "/"),
             ("v V  y  Y", "help.visual", "v"),
             ("r1-5  ra rz rv rn ru  rx", "help.highlight", "r"),
             (":hl COLOR  :hl user #RRGGBB", "help.hl_cmd", ":hl "),

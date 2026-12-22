@@ -5,6 +5,7 @@
 //! hace una sola vez por versión ([`Index::build`]); buscar en el índice ya
 //! es inmediato.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::paths;
@@ -19,6 +20,69 @@ struct Entry {
     plain: String,
     /// El mismo texto en minúsculas y sin tildes, para comparar.
     folded: String,
+    /// Palabras con número Strong.
+    tags: Vec<Tag>,
+}
+
+struct Tag {
+    number: Box<str>,
+    /// Las palabras que traducen ese número: rango de caracteres de `plain`.
+    start: u32,
+    end: u32,
+}
+
+/// Lo que se sabe de un número Strong en una versión.
+pub struct Stats {
+    /// Veces que aparece y en cuántos versículos.
+    pub times: usize,
+    pub verses: usize,
+    /// Con qué palabras se tradujo y cuántas veces, de más a menos.
+    pub words: Vec<(String, usize)>,
+    /// Libros donde más sale, de más a menos.
+    pub books: Vec<(String, usize)>,
+}
+
+impl Stats {
+    /// Las `n` primeras palabras: `amor 90 · caridad 26`.
+    pub fn words_line(&self, n: usize) -> String {
+        line(&self.words, n)
+    }
+
+    pub fn books_line(&self, n: usize) -> String {
+        line(&self.books, n)
+    }
+}
+
+fn line(items: &[(String, usize)], n: usize) -> String {
+    items.iter().take(n).map(|(w, c)| format!("{w} {c}")).collect::<Vec<_>>().join(" · ")
+}
+
+/// Artículos, preposiciones y conjunciones que se quitan del principio al
+/// contar traducciones, para que `la caridad` y `de caridad` sumen juntas.
+const LEADING: &[&str] = &[
+    "a", "á", "al", "con", "de", "del", "el", "en", "la", "las", "lo", "los", "para", "por", "un", "una", "y", "é",
+    "and", "of", "the", "to", "an", "in", "for", "with",
+];
+
+/// Las palabras de una traducción en minúsculas, sin puntuación ni las
+/// iniciales de [`LEADING`] (salvo que no quede otra).
+fn headword(text: &str) -> String {
+    let clean = text.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    let mut words: Vec<&str> = clean.split_whitespace().collect();
+    while words.len() > 1 && LEADING.contains(&words[0]) {
+        words.remove(0);
+    }
+    words.join(" ")
+}
+
+/// El número Strong de una consulta como `G26` o `h0430`.
+pub fn strong_query(query: &str) -> Option<String> {
+    let q = query.trim();
+    let digits = q.strip_prefix(['G', 'g', 'H', 'h'])?;
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    markup::normalize_strong(q, 'H')
 }
 
 /// El texto de una versión, listo para buscar en él.
@@ -46,7 +110,7 @@ impl Index {
                 let Ok(verses) = bible.chapter(book, chapter) else { continue };
                 for v in verses.into_iter().filter(|v| v.num > 0) {
                     let pos = Pos { book, chapter, verse: v.num };
-                    entries.push(Entry::new(pos, markup::to_plain(&v.spans, false)));
+                    entries.push(Entry::from_spans(pos, &v.spans));
                 }
             }
         }
@@ -55,6 +119,10 @@ impl Index {
 
     /// Los versículos que contienen `query`, en orden.
     pub fn search(&self, query: &str) -> Vec<u32> {
+        if let Some(number) = strong_query(query) {
+            let has = |e: &Entry| e.tags.iter().any(|t| *t.number == *number);
+            return (0..self.entries.len() as u32).filter(|&i| has(&self.entries[i as usize])).collect();
+        }
         let q = fold_query(query);
         if q.is_empty() {
             return Vec::new();
@@ -68,8 +136,54 @@ impl Index {
             pos: e.pos,
             label: self.label(i),
             plain: e.plain.clone(),
-            marks: find_marks(&e.plain, query),
+            marks: self.marks(i, query),
         }
+    }
+
+    /// Lo que hay que resaltar del versículo `i`: las palabras del número
+    /// Strong buscado o las apariciones del texto.
+    pub fn marks(&self, i: u32, query: &str) -> Vec<(usize, usize)> {
+        let e = &self.entries[i as usize];
+        match strong_query(query) {
+            Some(number) => {
+                e.tags.iter().filter(|t| *t.number == *number).map(|t| (t.start as usize, t.end as usize)).collect()
+            }
+            None => find_marks(&e.plain, query),
+        }
+    }
+
+    /// Si esta versión trae números Strong.
+    pub fn tagged(&self) -> bool {
+        self.entries.iter().any(|e| !e.tags.is_empty())
+    }
+
+    pub fn stats(&self, number: &str) -> Stats {
+        let (mut times, mut verses) = (0, 0);
+        let mut words: HashMap<String, usize> = HashMap::new();
+        let mut per_book: Vec<usize> = Vec::new();
+        for e in &self.entries {
+            let mut here = 0;
+            for t in e.tags.iter().filter(|t| *t.number == *number) {
+                here += 1;
+                let text: String = e.plain.chars().skip(t.start as usize).take((t.end - t.start) as usize).collect();
+                let word = headword(&text);
+                if !word.is_empty() {
+                    *words.entry(word).or_default() += 1;
+                }
+            }
+            if here > 0 {
+                times += here;
+                verses += 1;
+                per_book.resize(per_book.len().max(e.pos.book + 1), 0);
+                per_book[e.pos.book] += here;
+            }
+        }
+        let mut words: Vec<(String, usize)> = words.into_iter().collect();
+        words.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let mut order: Vec<(usize, usize)> = per_book.into_iter().enumerate().filter(|b| b.1 > 0).collect();
+        order.sort_by_key(|&(book, n)| (std::cmp::Reverse(n), book));
+        let books = order.into_iter().map(|(b, n)| (books::display_name(&self.books[b]), n)).collect();
+        Stats { times, verses, words, books }
     }
 
     /// Los versículos del capítulo del resultado `i`: rango de índices.
@@ -96,7 +210,26 @@ impl Index {
 impl Entry {
     fn new(pos: Pos, plain: String) -> Entry {
         let folded = fold(&plain).into_iter().map(|(c, _)| c).collect();
-        Entry { pos, plain, folded }
+        Entry { pos, plain, folded, tags: Vec::new() }
+    }
+
+    fn from_spans(pos: Pos, spans: &[markup::Span]) -> Entry {
+        let mut entry = Entry::new(pos, markup::to_plain(spans, false));
+        // `plain` va sin los espacios del principio.
+        let full: String = spans.iter().map(|s| s.text.as_str()).collect();
+        let lead = full.chars().count() - full.trim_start().chars().count();
+        let len = entry.plain.chars().count();
+        let mut at = 0;
+        for span in spans {
+            let n = span.text.chars().count();
+            let start = at.max(lead) - lead;
+            let end = ((at + n).max(lead) - lead).min(len);
+            at += n;
+            for number in &span.strongs {
+                entry.tags.push(Tag { number: number.as_str().into(), start: start as u32, end: end.max(start) as u32 });
+            }
+        }
+        entry
     }
 }
 
@@ -109,6 +242,8 @@ pub struct Finder {
     /// `None` mientras se indexa la versión elegida.
     pub index: Option<Arc<Index>>,
     pub hits: Vec<u32>,
+    /// Recuento, si se busca un número Strong.
+    pub stats: Option<Stats>,
     pub selected: usize,
     pub scroll: usize,
     /// Modo normal (`j`/`k` mueven) en vez de escribir la consulta.
@@ -127,6 +262,10 @@ impl Finder {
     /// Vuelve a buscar; se llama al cambiar la consulta o el índice.
     pub fn refresh(&mut self) {
         self.hits = self.index.as_ref().map(|i| i.search(&self.query)).unwrap_or_default();
+        self.stats = strong_query(&self.query)
+            .zip(self.index.as_ref())
+            .filter(|_| !self.hits.is_empty())
+            .map(|(number, index)| index.stats(&number));
         self.selected = 0;
         self.scroll = 0;
     }
@@ -233,6 +372,27 @@ mod tests {
         assert_eq!(index.search("o"), vec![0, 1]);
         assert!(index.search("  ").is_empty());
         assert_eq!(index.chapter_of(1), 0..2);
+    }
+
+    #[test]
+    fn strong_numbers_are_searched_and_counted() {
+        let span = |text: &str, n: &str| markup::Span {
+            text: text.into(),
+            style: markup::Style::Normal,
+            strongs: (!n.is_empty()).then(|| n.to_string()).into_iter().collect(),
+        };
+        let pos = Pos { book: 0, chapter: 1, verse: 1 };
+        let entry = Entry::from_spans(pos, &[span(" ", ""), span("la caridad,", "G26"), span(" y caridad", "G26")]);
+        let index = Index { entries: vec![entry], books: crate::sword::versification::system("KJV").unwrap().books };
+        assert!(index.tagged());
+        assert_eq!(index.search("g0026"), vec![0]);
+        assert!(index.search("G2").is_empty());
+        assert_eq!(index.marks(0, "G26"), vec![(0, 11), (11, 21)]);
+        let stats = index.stats("G26");
+        assert_eq!((stats.times, stats.verses), (2, 1));
+        assert_eq!(stats.words_line(5), "caridad 2");
+        assert_eq!(strong_query("26"), None);
+        assert_eq!(strong_query("Gad"), None);
     }
 
     #[test]
