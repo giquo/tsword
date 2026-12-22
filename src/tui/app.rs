@@ -1,16 +1,19 @@
 //! Estado de la TUI y manejo de teclas (vim motions).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, mpsc};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 
-use super::finder::{self, Finder};
+use super::finder::{Finder, Index};
+use super::help::{self, Help};
 use super::highlight::{self, Mark};
 use super::packages::{Outcome, Packages};
+use super::picker::{self, Picker};
 use super::split::{self, Dir, Node};
-use super::state;
+use super::state::{self, DictPos};
 use super::text;
 use super::theme;
 use crate::i18n::{self, t, tf};
@@ -41,14 +44,14 @@ pub struct Pane {
 pub enum Mode {
     Normal,
     Command(String),
-    Search { forward: bool, text: String },
 }
 
 pub enum Overlay {
     None,
     Packages(Box<Packages>),
-    Help { scroll: usize },
+    Help(Box<Help>),
     Finder(Box<Finder>),
+    Picker(Box<Picker>),
     Themes(Box<ThemePicker>),
 }
 
@@ -95,11 +98,13 @@ enum Pending {
     Highlight(u32),
 }
 
-/// Columna lateral con foco: lista de libros o de capítulos.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Side {
-    Books,
-    Chapters,
+/// El menú de `Tab` en la línea de comandos.
+pub struct Completion {
+    cmd: String,
+    /// Lo que se escribe en la línea de comandos, y cómo se ve en el menú.
+    items: Vec<String>,
+    pub labels: Vec<String>,
+    pub selected: usize,
 }
 
 pub struct StrongView {
@@ -124,15 +129,18 @@ pub struct App {
     pub overlay: Overlay,
     pub strong: Option<StrongView>,
     pub strong_focus: bool,
-    /// Foco en la columna de libros o de capítulos.
-    pub side: Option<Side>,
-    /// Libro y capítulo marcados en esas columnas (versificación del primer panel).
-    pub side_book: usize,
-    pub side_chapter: u16,
+    /// Dónde quedaron los selectores (versión, libro, capítulo) del panel
+    /// con foco en el último dibujo.
+    pub selector_rects: [Rect; 3],
+    pub completion: Option<Completion>,
     pub show_strongs: bool,
     /// Panel del diccionario en pantallas anchas aunque no haya entrada
     /// abierta (`gd`, `:set nodict`). Con una entrada abierta se ve igual.
     pub show_dict: bool,
+    /// Dónde se pidió el diccionario y dónde quedó en el último dibujo (en
+    /// pantallas estrechas pasa abajo).
+    pub dict_pos: DictPos,
+    pub dict_at: DictPos,
     /// Modo visual: versículo donde empezó la selección (mismo capítulo).
     pub visual: Option<Pos>,
     count: Option<u32>,
@@ -145,6 +153,14 @@ pub struct App {
     jump_idx: usize,
     last_search: Option<(String, bool)>,
     lexicons: HashMap<String, Lexicon>,
+    /// El diálogo de búsqueda cerrado, para reanudarlo (`g/`).
+    finder: Option<Box<Finder>>,
+    /// Índices de búsqueda por versión, los que se están armando y el canal
+    /// por el que llegan.
+    indexes: HashMap<String, Arc<Index>>,
+    indexing: HashSet<String>,
+    index_tx: mpsc::Sender<(String, Option<Index>)>,
+    index_rx: mpsc::Receiver<(String, Option<Index>)>,
     /// El gestor de paquetes cerrado, para reabrirlo con sus filtros.
     packages: Option<Box<Packages>>,
     pub quit: bool,
@@ -201,6 +217,7 @@ fn parse_in(b: &Bible, key: &str) -> Option<Pos> {
 impl App {
     pub fn new() -> App {
         let saved = state::load();
+        let (index_tx, index_rx) = mpsc::channel();
         if let Some(i) = saved.theme.as_deref().and_then(theme::find) {
             theme::set(i);
         }
@@ -214,11 +231,12 @@ impl App {
             overlay: Overlay::None,
             strong: None,
             strong_focus: false,
-            side: None,
-            side_book: 0,
-            side_chapter: 1,
+            selector_rects: [Rect::default(); 3],
+            completion: None,
             show_strongs: saved.strongs,
             show_dict: saved.dict,
+            dict_pos: saved.dict_pos,
+            dict_at: saved.dict_pos,
             visual: None,
             count: None,
             pending: None,
@@ -229,6 +247,11 @@ impl App {
             jumps: saved.jumps.clone(),
             last_search: saved.search.clone(),
             lexicons: HashMap::new(),
+            finder: None,
+            indexes: HashMap::new(),
+            indexing: HashSet::new(),
+            index_tx,
+            index_rx,
             packages: None,
             quit: false,
             view_height: 20,
@@ -324,6 +347,7 @@ impl App {
             word: self.panes.get(self.focus).and_then(|p| p.word),
             strongs: self.show_strongs,
             dict: self.show_dict,
+            dict_pos: self.dict_pos,
             theme: Some(theme::current().key.to_string()),
             strong: strong.map(|v| v.numbers.clone()).unwrap_or_default(),
             strong_word: strong.and_then(|v| v.word.clone()),
@@ -775,112 +799,416 @@ impl App {
         self.message = Some((tf("search.not_found", &[("text", &query)]), true));
     }
 
-    // ── Buscador de palabras (:find) ─────────────────────────────────
+    // ── Diálogo de búsqueda (`/`) ────────────────────────────────────
 
     fn open_finder(&mut self, query: &str) {
-        if self.panes.is_empty() {
+        let Some(current) = self.main().map(|b| b.name().to_string()) else {
             self.message = Some((t("tui.install_first"), true));
             return;
+        };
+        let versions: Vec<String> = installed_bibles().into_iter().map(|c| c.name).collect();
+        let version = versions.iter().position(|v| *v == current).unwrap_or(0);
+        self.overlay = Overlay::Finder(Box::new(Finder::new(query.trim().to_string(), versions, version)));
+        self.load_index();
+    }
+
+    /// `g/`: el diálogo como se dejó, en modo normal. Si aún no se había
+    /// abierto, con la última búsqueda guardada.
+    fn resume_finder(&mut self) {
+        let Some(mut fd) = self.finder.take() else {
+            let query = self.last_search.as_ref().map(|s| s.0.clone()).unwrap_or_default();
+            self.open_finder(&query);
+            if let Overlay::Finder(fd) = &mut self.overlay {
+                fd.normal = !fd.query.is_empty();
+            }
+            return;
+        };
+        if self.panes.is_empty() {
+            return;
         }
-        let q = query.trim();
-        if q.is_empty() {
-            self.overlay = Overlay::Finder(Box::new(Finder::new(true)));
-        } else {
-            self.overlay = Overlay::Finder(Box::new(Finder::new(false)));
-            self.run_finder(q.to_string());
+        // Las versiones instaladas pueden haber cambiado.
+        let name = fd.version_name().to_string();
+        fd.versions = installed_bibles().into_iter().map(|c| c.name).collect();
+        fd.version = fd.versions.iter().position(|v| *v == name).unwrap_or(0);
+        fd.normal = !fd.query.is_empty();
+        let (selected, scroll) = (fd.selected, fd.scroll);
+        self.overlay = Overlay::Finder(fd);
+        self.load_index();
+        if let Overlay::Finder(fd) = &mut self.overlay {
+            fd.selected = selected.min(fd.hits.len().saturating_sub(1));
+            fd.scroll = scroll;
         }
     }
 
-    /// Busca en la Biblia con foco y guarda los resultados en el overlay.
-    fn run_finder(&mut self, query: String) {
-        let bible = &self.panes[self.focus].bible;
-        let (hits, truncated) = finder::search(bible, &query);
-        if let Overlay::Finder(fd) = &mut self.overlay {
-            fd.query = query;
-            fd.hits = hits;
-            fd.truncated = truncated;
-            fd.searched = true;
-            fd.selected = 0;
-            fd.scroll = 0;
+    fn close_finder(&mut self) {
+        if let Overlay::Finder(fd) = std::mem::replace(&mut self.overlay, Overlay::None) {
+            self.finder = Some(fd);
+        }
+    }
+
+    /// Pone en el diálogo el índice de la versión elegida; si aún no existe,
+    /// lo arma en otro hilo y llega por [`App::poll_index`].
+    fn load_index(&mut self) {
+        let Overlay::Finder(fd) = &mut self.overlay else { return };
+        let name = fd.version_name().to_string();
+        fd.index = self.indexes.get(&name).cloned();
+        fd.refresh();
+        if fd.index.is_some() || self.indexing.contains(&name) {
+            return;
+        }
+        let Some(conf) = installed_bibles().into_iter().find(|c| c.name == name) else { return };
+        self.indexing.insert(name.clone());
+        let tx = self.index_tx.clone();
+        std::thread::spawn(move || {
+            // Si la TUI ya se cerró no hay a quién avisar.
+            let _ = tx.send((name, Index::build(conf)));
+        });
+    }
+
+    fn poll_index(&mut self) {
+        while let Ok((name, index)) = self.index_rx.try_recv() {
+            // Fuera de `indexing` quedó obsoleto: cambiaron los paquetes.
+            if !self.indexing.remove(&name) {
+                continue;
+            }
+            let Some(index) = index else {
+                self.message = Some((tf("finder.failed", &[("module", &name)]), true));
+                continue;
+            };
+            let index = Arc::new(index);
+            if let Overlay::Finder(fd) = &mut self.overlay
+                && fd.version_name() == name
+            {
+                fd.index = Some(index.clone());
+                fd.refresh();
+            }
+            self.indexes.insert(name, index);
         }
     }
 
     fn finder_key(&mut self, key: KeyEvent) {
-        enum Act {
-            None,
-            Search(String),
-            Close,
-            Jump(Pos),
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let page = self.view_height.saturating_sub(2).max(1) as isize;
+        let Overlay::Finder(fd) = &mut self.overlay else { return };
+        match (key.code, ctrl) {
+            (KeyCode::Enter, _) => {
+                if let Some(hit) = fd.current() {
+                    let (version, query) = (fd.version_name().to_string(), fd.query.clone());
+                    self.close_finder();
+                    self.open_hit(&version, hit.pos, query);
+                }
+            }
+            (KeyCode::Tab, _) => {
+                fd.step_version(1);
+                self.load_index();
+            }
+            (KeyCode::BackTab, _) => {
+                fd.step_version(-1);
+                self.load_index();
+            }
+            (KeyCode::Down, _) | (KeyCode::Char('n' | 'j'), true) => fd.step(1),
+            (KeyCode::Up, _) | (KeyCode::Char('p' | 'k'), true) => fd.step(-1),
+            (KeyCode::PageDown, _) => fd.step(page),
+            (KeyCode::PageUp, _) => fd.step(-page),
+            (KeyCode::Home, _) => fd.step(isize::MIN),
+            (KeyCode::End, _) => fd.step(isize::MAX),
+            // Modo normal.
+            (KeyCode::Esc | KeyCode::Char('q'), false) if fd.normal => self.close_finder(),
+            (KeyCode::Char('j'), false) if fd.normal => fd.step(1),
+            (KeyCode::Char('k'), false) if fd.normal => fd.step(-1),
+            (KeyCode::Char('d'), true) if fd.normal => fd.step(page / 2),
+            (KeyCode::Char('u'), true) if fd.normal => fd.step(-page / 2),
+            (KeyCode::Char('g'), false) if fd.normal => fd.step(isize::MIN),
+            (KeyCode::Char('G'), false) if fd.normal => fd.step(isize::MAX),
+            (KeyCode::Char('i' | 'a' | '/'), false) if fd.normal => fd.normal = false,
+            _ if fd.normal => {}
+            // Escribiendo la consulta.
+            (KeyCode::Esc, _) => fd.normal = true,
+            (KeyCode::Backspace, _) => {
+                fd.query.pop();
+                fd.refresh();
+            }
+            (KeyCode::Char('u'), true) => {
+                fd.query.clear();
+                fd.refresh();
+            }
+            (KeyCode::Char('w'), true) => {
+                let kept = fd.query.trim_end().rfind(' ').map_or(0, |i| i + 1);
+                fd.query.truncate(kept);
+                fd.refresh();
+            }
+            (KeyCode::Char(c), false) => {
+                fd.query.push(c);
+                fd.refresh();
+            }
+            _ => {}
         }
-        let act = {
-            let Overlay::Finder(fd) = &mut self.overlay else { return };
-            if fd.typing {
-                match key.code {
-                    KeyCode::Esc => {
-                        fd.typing = false;
-                        Act::None
-                    }
-                    KeyCode::Enter => {
-                        fd.typing = false;
-                        let q = fd.query.trim().to_string();
-                        if q.is_empty() {
-                            return;
-                        }
-                        Act::Search(q)
-                    }
-                    KeyCode::Backspace => {
-                        fd.query.pop();
-                        Act::None
-                    }
-                    KeyCode::Char(c) => {
-                        fd.query.push(c);
-                        Act::None
-                    }
-                    _ => Act::None,
+    }
+
+    /// Va a un resultado, en la versión donde se encontró: la de un panel
+    /// que ya la muestre o, si no, en el panel con foco. `n` / `N` repiten
+    /// después la misma búsqueda.
+    fn open_hit(&mut self, version: &str, pos: Pos, query: String) {
+        self.push_jump();
+        match self.panes.iter().position(|p| p.bible.name() == version) {
+            Some(i) if self.main().is_some_and(|b| b.name() != version) => self.set_focus(i),
+            Some(_) => {}
+            None => self.set_version(version, None),
+        }
+        if self.main().is_none_or(|b| b.name() != version) {
+            return;
+        }
+        self.goto(pos, false);
+        let first = norm(query.split_whitespace().next().unwrap_or(""));
+        let word = self.focused_words().iter().position(|(w, _)| norm(w).contains(&first));
+        self.panes[self.focus].word = word;
+        self.align = Some(Align::Center);
+        self.last_search = Some((query, true));
+    }
+
+    // ── Ayuda (`?`, `F1`) ─────────────────────────────────────────────
+
+    fn open_help(&mut self) {
+        let first = if self.strong_focus || self.visual.is_some() { help::STUDY } else { 0 };
+        self.overlay = Overlay::Help(Box::new(Help::new(first)));
+    }
+
+    fn help_key(&mut self, key: KeyEvent) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let Overlay::Help(h) = &mut self.overlay else { return };
+        let rows = h.rows();
+        let last = rows.len().saturating_sub(1);
+        if h.typing {
+            match key.code {
+                KeyCode::F(1) => self.overlay = Overlay::None,
+                KeyCode::Esc if h.filter.is_empty() => h.typing = false,
+                KeyCode::Esc => {
+                    h.filter.clear();
+                    h.reset();
                 }
+                KeyCode::Enter => h.typing = false,
+                KeyCode::Backspace => {
+                    h.filter.pop();
+                    h.reset();
+                }
+                KeyCode::Down => h.cursor = (h.cursor + 1).min(last),
+                KeyCode::Up => h.cursor = h.cursor.saturating_sub(1),
+                KeyCode::Char('n') if ctrl => h.cursor = (h.cursor + 1).min(last),
+                KeyCode::Char('p') if ctrl => h.cursor = h.cursor.saturating_sub(1),
+                KeyCode::Char(c) if !ctrl => {
+                    h.filter.push(c);
+                    h.reset();
+                }
+                _ => {}
+            }
+            return;
+        }
+        let row = rows.get(h.cursor.min(last));
+        match key.code {
+            KeyCode::Char('j') | KeyCode::Down => h.cursor = (h.cursor + 1).min(last),
+            KeyCode::Char('k') | KeyCode::Up => h.cursor = h.cursor.saturating_sub(1),
+            KeyCode::PageDown | KeyCode::Char(' ') => h.cursor = (h.cursor + 10).min(last),
+            KeyCode::PageUp => h.cursor = h.cursor.saturating_sub(10),
+            KeyCode::Home | KeyCode::Char('g') => h.cursor = 0,
+            KeyCode::End | KeyCode::Char('G') => h.cursor = last,
+            KeyCode::Char('/') => h.typing = true,
+            KeyCode::Char('l') | KeyCode::Right => {
+                if let Some(help::Row::Head { section, .. }) = row {
+                    h.closed.remove(section);
+                }
+            }
+            // Pliega la sección del cursor y deja el cursor en su nombre.
+            KeyCode::Char('h') | KeyCode::Left => {
+                if let Some(r) = row {
+                    let section = r.section();
+                    h.closed.insert(section);
+                    h.cursor = rows
+                        .iter()
+                        .position(|r| matches!(r, help::Row::Head { section: s, .. } if *s == section))
+                        .unwrap_or(0);
+                }
+            }
+            KeyCode::Enter => match row {
+                Some(help::Row::Head { section, open, .. }) => {
+                    if *open {
+                        h.closed.insert(*section);
+                    } else {
+                        h.closed.remove(section);
+                    }
+                }
+                Some(help::Row::Key { entry, .. }) if !entry.2.is_empty() => {
+                    let run = entry.2;
+                    self.overlay = Overlay::None;
+                    self.run_help(run);
+                }
+                _ => {}
+            },
+            KeyCode::Esc if !h.filter.is_empty() => {
+                h.filter.clear();
+                h.reset();
+            }
+            KeyCode::Esc | KeyCode::Char('?' | 'q') | KeyCode::F(1) => self.overlay = Overlay::None,
+            _ => {}
+        }
+    }
+
+    /// Hace lo que dice una entrada de la ayuda (ver `help::SECTIONS`).
+    fn run_help(&mut self, run: &str) {
+        if let Some(cmd) = run.strip_prefix(':') {
+            if cmd.is_empty() || cmd.ends_with(' ') {
+                self.mode = Mode::Command(cmd.to_string());
             } else {
-                let n = fd.hits.len();
-                match key.code {
-                    KeyCode::Esc | KeyCode::Char('q') => Act::Close,
-                    KeyCode::Char('/') => {
-                        fd.typing = true;
-                        fd.query.clear();
-                        Act::None
-                    }
-                    KeyCode::Char('j') | KeyCode::Down => {
-                        fd.selected = (fd.selected + 1).min(n.saturating_sub(1));
-                        Act::None
-                    }
-                    KeyCode::Char('k') | KeyCode::Up => {
-                        fd.selected = fd.selected.saturating_sub(1);
-                        Act::None
-                    }
-                    KeyCode::Char('g') => {
-                        fd.selected = 0;
-                        Act::None
-                    }
-                    KeyCode::Char('G') => {
-                        fd.selected = n.saturating_sub(1);
-                        Act::None
-                    }
-                    KeyCode::Enter => match fd.hits.get(fd.selected) {
-                        Some(h) => Act::Jump(h.pos),
-                        None => Act::None,
-                    },
-                    _ => Act::None,
-                }
+                self.command(cmd);
+            }
+            return;
+        }
+        let mut ctrl = false;
+        for c in run.chars() {
+            if c == '^' {
+                ctrl = true;
+                continue;
+            }
+            let modifiers = if ctrl { KeyModifiers::CONTROL } else { KeyModifiers::NONE };
+            ctrl = false;
+            self.key(KeyEvent::new(KeyCode::Char(c), modifiers));
+        }
+    }
+
+    // ── Selectores (`gv`, `gb`, `gc`) ────────────────────────────────
+
+    fn open_picker(&mut self, kind: picker::Kind) {
+        let Some(b) = self.main() else {
+            self.message = Some((t("tui.install_first"), true));
+            return;
+        };
+        let (items, current) = match kind {
+            picker::Kind::Version => {
+                // Las que traen números Strong van marcadas.
+                let bibles = installed_bibles();
+                let current = bibles.iter().position(|c| c.name == b.name()).unwrap_or(0);
+                let items = bibles.into_iter().map(|c| {
+                    picker::Item::new(version_label(&c), vec![books::norm(&c.name)])
+                });
+                (items.collect(), current)
+            }
+            picker::Kind::Book => {
+                let items = b.sys.books.iter().map(|d| picker::Item::new(books::display_name(d), books::aliases(d)));
+                (items.collect(), self.pos.book)
+            }
+            picker::Kind::Chapter => {
+                let items = (1..=b.book(self.pos).chapters()).map(|c| picker::Item::new(c.to_string(), Vec::new()));
+                (items.collect(), self.pos.chapter as usize - 1)
             }
         };
-        match act {
-            Act::None => {}
-            Act::Search(q) => self.run_finder(q),
-            Act::Close => self.overlay = Overlay::None,
-            Act::Jump(p) => {
-                self.overlay = Overlay::None;
-                // Igual que `/`: la posición es la del panel con foco.
-                self.goto(p, true);
-                self.align = Some(Align::Center);
+        self.visual = None;
+        self.strong_focus = false;
+        self.overlay = Overlay::Picker(Box::new(Picker::new(kind, items, current)));
+    }
+
+    fn picker_key(&mut self, key: KeyEvent) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let Overlay::Picker(p) = &mut self.overlay else { return };
+        // En la cuadrícula `hjkl` mueven; en las listas se escriben.
+        let grid = p.kind == picker::Kind::Chapter;
+        let row = p.columns.max(1) as isize;
+        match (key.code, ctrl) {
+            (KeyCode::Esc, _) => self.overlay = Overlay::None,
+            (KeyCode::Enter, _) => {
+                if let Some(i) = p.chosen() {
+                    let kind = p.kind;
+                    self.overlay = Overlay::None;
+                    self.pick(kind, i);
+                }
             }
+            (KeyCode::Tab, _) => {
+                let kind = p.kind.step(1);
+                self.open_picker(kind);
+            }
+            (KeyCode::BackTab, _) => {
+                let kind = p.kind.step(-1);
+                self.open_picker(kind);
+            }
+            (KeyCode::Down, _) | (KeyCode::Char('n' | 'j'), true) => p.step(row),
+            (KeyCode::Up, _) | (KeyCode::Char('p' | 'k'), true) => p.step(-row),
+            (KeyCode::Char('j'), false) if grid => p.step(row),
+            (KeyCode::Char('k'), false) if grid => p.step(-row),
+            (KeyCode::Right, _) | (KeyCode::Char('l'), false) if grid => p.step(1),
+            (KeyCode::Left, _) | (KeyCode::Char('h'), false) if grid => p.step(-1),
+            (KeyCode::Home, _) => p.step(isize::MIN),
+            (KeyCode::End, _) => p.step(isize::MAX),
+            (KeyCode::PageDown, _) => p.step(10 * row),
+            (KeyCode::PageUp, _) => p.step(-10 * row),
+            (KeyCode::Backspace, _) => {
+                p.query.pop();
+                p.refresh();
+            }
+            (KeyCode::Char('u'), true) => {
+                p.query.clear();
+                p.refresh();
+            }
+            (KeyCode::Char(c), false) if !grid || c.is_ascii_digit() => {
+                p.query.push(c);
+                p.refresh();
+            }
+            _ => {}
+        }
+    }
+
+    /// Aplica lo elegido al panel con foco. Tras el libro se pide el capítulo.
+    fn pick(&mut self, kind: picker::Kind, i: usize) {
+        match kind {
+            picker::Kind::Version => {
+                if let Some(name) = self.module_names().get(i) {
+                    self.set_version(name, None);
+                }
+            }
+            picker::Kind::Book => {
+                if i != self.pos.book {
+                    self.goto(Pos { book: i, chapter: 1, verse: 1 }, true);
+                    self.align = Some(Align::Top);
+                }
+                if self.main().is_some_and(|b| b.book(self.pos).chapters() > 1) {
+                    self.open_picker(picker::Kind::Chapter);
+                }
+            }
+            picker::Kind::Chapter => {
+                let chapter = i as u16 + 1;
+                if chapter != self.pos.chapter {
+                    self.goto(Pos { chapter, verse: 1, ..self.pos }, true);
+                    self.align = Some(Align::Top);
+                }
+            }
+        }
+    }
+
+    /// `Tab` / `Shift-Tab` en la línea de comandos: abre el menú con las
+    /// opciones del comando o pasa a la siguiente.
+    fn complete(&mut self, line: &str, forward: bool) {
+        match &mut self.completion {
+            Some(c) => {
+                let n = c.items.len();
+                c.selected = (c.selected + if forward { 1 } else { n - 1 }) % n;
+            }
+            None => {
+                let (cmd, arg) = line.split_once(' ').unwrap_or((line, ""));
+                let items = completions(cmd, arg.trim(), &self.module_names());
+                if items.is_empty() {
+                    return;
+                }
+                let selected = if forward { 0 } else { items.len() - 1 };
+                let bibles = installed_bibles();
+                let labels = items
+                    .iter()
+                    .map(|i| match bibles.iter().find(|c| c.name == *i) {
+                        Some(c) => version_label(c),
+                        None => i.clone(),
+                    })
+                    .collect();
+                self.completion = Some(Completion { cmd: cmd.to_string(), items, labels, selected });
+            }
+        }
+        if let Some(c) = &self.completion {
+            self.mode = Mode::Command(format!("{} {}", c.cmd, c.items[c.selected]));
         }
     }
 
@@ -913,7 +1241,14 @@ impl App {
                 "sync" | "scrollbind" | "scb" => self.set_sync(Some(true)),
                 "nosync" | "noscrollbind" | "noscb" => self.set_sync(Some(false)),
                 "sync!" | "invsync" | "scrollbind!" | "scb!" => self.set_sync(None),
-                _ => self.message = Some((tf("cmd.unknown_option", &[("option", &arg)]), true)),
+                _ => match arg.strip_prefix("dict=").and_then(DictPos::parse) {
+                    Some(pos) => {
+                        self.dict_pos = pos;
+                        self.dict_at = pos;
+                        self.set_dict(true);
+                    }
+                    None => self.message = Some((tf("cmd.unknown_option", &[("option", &arg)]), true)),
+                },
             },
             "strong" | "st" | "s" => {
                 let nums: Vec<String> = arg
@@ -927,7 +1262,7 @@ impl App {
                 }
             }
             "pkg" | "packages" | "paquetes" => self.open_packages(),
-            "help" | "h" | "ayuda" => self.overlay = Overlay::Help { scroll: 0 },
+            "help" | "h" | "ayuda" => self.open_help(),
             "theme" | "tema" | "colorscheme" | "colo" => {
                 if arg.is_empty() {
                     self.open_themes();
@@ -1122,6 +1457,7 @@ impl App {
 
     /// Revisa trabajos en segundo plano (descargas).
     pub fn tick(&mut self) {
+        self.poll_index();
         // También si se cerró el gestor mientras descargaba.
         let pkgs = match &mut self.overlay {
             Overlay::Packages(p) => Some(p),
@@ -1133,6 +1469,8 @@ impl App {
                 Outcome::Changed(installed, m) => {
                     self.message = Some((m, false));
                     self.lexicons.clear();
+                    self.indexes.clear();
+                    self.indexing.clear();
                     if self.panes.is_empty()
                         && let Some(name) = installed {
                             let is_bible = repo::find_installed(&name).is_some_and(|c| c.kind() == Kind::Bible);
@@ -1172,12 +1510,19 @@ impl App {
                 self.message = Some((t("tui.quit_hint"), false));
             }
             self.mode = Mode::Normal;
+            self.completion = None;
             self.count = None;
             self.pending = None;
             return;
         }
         match &mut self.mode {
             Mode::Command(buf) => {
+                if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
+                    let current = buf.clone();
+                    self.complete(&current, key.code == KeyCode::Tab);
+                    return;
+                }
+                self.completion = None;
                 match key.code {
                     KeyCode::Esc => self.mode = Mode::Normal,
                     KeyCode::Enter => {
@@ -1190,35 +1535,7 @@ impl App {
                             self.mode = Mode::Normal;
                         }
                     }
-                    KeyCode::Tab => {
-                        let current = buf.clone();
-                        let completed = complete(&current, &self.module_names());
-                        self.mode = Mode::Command(completed);
-                    }
                     KeyCode::Char(c) => buf.push(c),
-                    _ => {}
-                }
-                return;
-            }
-            Mode::Search { forward, text } => {
-                match key.code {
-                    KeyCode::Esc => self.mode = Mode::Normal,
-                    KeyCode::Enter => {
-                        let (q, f) = (text.clone(), *forward);
-                        self.mode = Mode::Normal;
-                        if !q.trim().is_empty() {
-                            self.last_search = Some((q.clone(), f));
-                            self.search(&q, f);
-                        } else if let Some((q, f)) = self.last_search.clone() {
-                            self.search(&q, f);
-                        }
-                    }
-                    KeyCode::Backspace => {
-                        if text.pop().is_none() {
-                            self.mode = Mode::Normal;
-                        }
-                    }
-                    KeyCode::Char(c) => text.push(c),
                     _ => {}
                 }
                 return;
@@ -1228,6 +1545,14 @@ impl App {
 
         if matches!(self.overlay, Overlay::Finder(_)) {
             self.finder_key(key);
+            return;
+        }
+        if matches!(self.overlay, Overlay::Help(_)) {
+            self.help_key(key);
+            return;
+        }
+        if matches!(self.overlay, Overlay::Picker(_)) {
+            self.picker_key(key);
             return;
         }
 
@@ -1247,6 +1572,8 @@ impl App {
                     Outcome::Changed(_, m) => {
                         self.message = Some((m, false));
                         self.lexicons.clear();
+                        self.indexes.clear();
+                        self.indexing.clear();
                         // Si se quitó una Biblia abierta, se cierra su panel.
                         let installed: Vec<String> =
                             installed_bibles().iter().map(|c| c.name.to_lowercase()).collect();
@@ -1278,15 +1605,6 @@ impl App {
                 }
                 return;
             }
-            Overlay::Help { scroll } => {
-                match key.code {
-                    KeyCode::Char('j') | KeyCode::Down => *scroll += 1,
-                    KeyCode::Char('k') | KeyCode::Up => *scroll = scroll.saturating_sub(1),
-                    KeyCode::Char('g') => *scroll = 0,
-                    _ => self.overlay = Overlay::None,
-                }
-                return;
-            }
             Overlay::Themes(p) => {
                 let n = theme::THEMES.len();
                 match key.code {
@@ -1304,7 +1622,7 @@ impl App {
                 }
                 return;
             }
-            Overlay::Finder(_) | Overlay::None => {}
+            Overlay::Help(_) | Overlay::Finder(_) | Overlay::Picker(_) | Overlay::None => {}
         }
 
         self.normal(key);
@@ -1334,9 +1652,6 @@ impl App {
             }
 
         if self.visual.is_some() && self.visual_key(key) {
-            return;
-        }
-        if self.side.is_some() && self.side_key(key) {
             return;
         }
 
@@ -1448,8 +1763,11 @@ impl App {
                 self.count = None;
                 self.mode = Mode::Command(String::new())
             }
-            (KeyCode::Char('/'), false) => self.mode = Mode::Search { forward: true, text: String::new() },
-            (KeyCode::Char('?'), false) | (KeyCode::F(1), _) => self.overlay = Overlay::Help { scroll: 0 },
+            (KeyCode::Char('/'), false) => {
+                self.count = None;
+                self.open_finder("")
+            }
+            (KeyCode::Char('?'), false) | (KeyCode::F(1), _) => self.open_help(),
             (KeyCode::Char('n'), false) => {
                 if let Some((q, f)) = self.last_search.clone() {
                     self.search(&q, f)
@@ -1691,12 +2009,7 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match (p, c) {
             (Pending::G, 'g') => {
-                if let Some(side) = self.side {
-                    match side {
-                        Side::Books => self.side_book = 0,
-                        Side::Chapters => self.side_chapter = 1,
-                    }
-                } else if self.strong_focus {
+                if self.strong_focus {
                     if let Some(v) = &mut self.strong {
                         v.scroll = 0;
                     }
@@ -1710,8 +2023,11 @@ impl App {
                 }
             }
             (Pending::G, 'p') => self.open_packages(),
+            (Pending::G, '/') => self.resume_finder(),
             (Pending::G, 'd') => self.toggle_dict(),
-            (Pending::G, 'v') => self.set_version("", None),
+            (Pending::G, 'v') => self.open_picker(picker::Kind::Version),
+            (Pending::G, 'b') => self.open_picker(picker::Kind::Book),
+            (Pending::G, 'c') => self.open_picker(picker::Kind::Chapter),
             (Pending::Z, 'z' | '.') => self.align = Some(Align::Center),
             (Pending::Z, 't') => self.align = Some(Align::Top),
             (Pending::Z, 'b' | '-') => self.align = Some(Align::Bottom),
@@ -1766,83 +2082,6 @@ impl App {
 
     /// Pasa el foco a la columna de libros o de capítulos, marcando la
     /// posición actual.
-    fn focus_side(&mut self, side: Side) {
-        if self.panes.is_empty() {
-            return;
-        }
-        if self.side.is_none() {
-            self.side_book = self.pos.book;
-            self.side_chapter = self.pos.chapter;
-        }
-        self.strong_focus = false;
-        self.side = Some(side);
-    }
-
-    /// Capítulos del libro marcado en la columna de libros.
-    pub fn side_chapters(&self) -> u16 {
-        self.main()
-            .and_then(|b| b.sys.books.get(self.side_book))
-            .map(|b| b.chapters())
-            .unwrap_or(1)
-    }
-
-    /// Teclas de las columnas de libros y capítulos. Devuelve `true` si la usó.
-    fn side_key(&mut self, key: KeyEvent) -> bool {
-        let Some(side) = self.side else { return false };
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        if ctrl {
-            return false;
-        }
-        let books = self.main().map(|b| b.sys.books.len()).unwrap_or(0);
-        let chapters = self.side_chapters() as usize;
-        let (sel, len) = match side {
-            Side::Books => (self.side_book, books),
-            Side::Chapters => (self.side_chapter as usize - 1, chapters),
-        };
-        let last = len.saturating_sub(1);
-        let new = match key.code {
-            KeyCode::Char('j') | KeyCode::Down => (sel + self.take_count() as usize).min(last),
-            KeyCode::Char('k') | KeyCode::Up => sel.saturating_sub(self.take_count() as usize),
-            KeyCode::Char('G') => match self.count.take() {
-                Some(n) => (n as usize).clamp(1, len.max(1)) - 1,
-                None => last,
-            },
-            KeyCode::Enter | KeyCode::Char('l') | KeyCode::Right => {
-                match side {
-                    Side::Books => self.side = Some(Side::Chapters),
-                    Side::Chapters => {
-                        let pos = Pos { book: self.side_book, chapter: self.side_chapter, verse: 1 };
-                        self.side = None;
-                        self.goto(pos, true);
-                        self.align = Some(Align::Top);
-                    }
-                }
-                return true;
-            }
-            KeyCode::Char('h') | KeyCode::Left => {
-                if side == Side::Chapters {
-                    self.side = Some(Side::Books);
-                }
-                return true;
-            }
-            KeyCode::Esc | KeyCode::Char('q') => {
-                self.side = None;
-                return true;
-            }
-            _ => return false,
-        };
-        match side {
-            Side::Books => {
-                if new != self.side_book {
-                    self.side_book = new;
-                    self.side_chapter = if new == self.pos.book { self.pos.chapter } else { 1 };
-                }
-            }
-            Side::Chapters => self.side_chapter = new as u16 + 1,
-        }
-        true
-    }
-
     fn window(&mut self, c: char) {
         match c {
             'v' | 's' => {
@@ -1860,60 +2099,32 @@ impl App {
                 }
             }
             'w' => {
-                if self.side.is_some() {
-                    self.side = None;
-                    self.set_focus(0);
-                } else if self.strong_focus {
+                if self.strong_focus {
                     self.strong_focus = false;
-                    self.focus_side(Side::Books);
+                    self.set_focus(0);
                 } else if self.focus + 1 < self.panes.len() {
                     self.set_focus(self.focus + 1);
                 } else if self.strong.is_some() {
                     self.strong_focus = true;
                 } else {
-                    self.focus_side(Side::Books);
+                    self.set_focus(0);
                 }
             }
-            'l' => {
-                if let Some(side) = self.side {
-                    match side {
-                        Side::Books => self.side = Some(Side::Chapters),
-                        Side::Chapters => {
-                            self.side = None;
-                            // El panel más a la izquierda (y arriba).
-                            let i = (0..self.panes.len())
-                                .min_by_key(|&i| self.pane_rects.get(i).map(|r| (r.x, r.y)).unwrap_or_default())
-                                .unwrap_or(0);
-                            self.set_focus(i);
-                        }
+            'h' | 'j' | 'k' | 'l' => {
+                // La dirección hacia el diccionario y la de volver.
+                let (to, back) = match self.dict_at {
+                    DictPos::Right => ('l', 'h'),
+                    DictPos::Left => ('h', 'l'),
+                    DictPos::Bottom => ('j', 'k'),
+                };
+                if self.strong_focus {
+                    if c == back {
+                        self.strong_focus = false;
                     }
-                } else if !self.strong_focus {
-                    match split::neighbor(&self.pane_rects, self.focus, 'l') {
-                        Some(i) => self.set_focus(i),
-                        None if self.strong.is_some() => self.strong_focus = true,
-                        None => {}
-                    }
-                }
-            }
-            'h' => {
-                if let Some(side) = self.side {
-                    if side == Side::Chapters {
-                        self.side = Some(Side::Books);
-                    }
-                } else if self.strong_focus {
-                    self.strong_focus = false;
-                } else {
-                    match split::neighbor(&self.pane_rects, self.focus, 'h') {
-                        Some(i) => self.set_focus(i),
-                        None => self.focus_side(Side::Chapters),
-                    }
-                }
-            }
-            'j' | 'k' => {
-                if self.side.is_none() && !self.strong_focus
-                    && let Some(i) = split::neighbor(&self.pane_rects, self.focus, c)
-                {
+                } else if let Some(i) = split::neighbor(&self.pane_rects, self.focus, c) {
                     self.set_focus(i);
+                } else if c == to && self.strong.is_some() {
+                    self.strong_focus = true;
                 }
             }
             'b' => self.set_sync(None),
@@ -1926,7 +2137,6 @@ impl App {
                 }
             }
             'o' => {
-                self.side = None;
                 let keep = self.focus;
                 self.only(keep);
                 self.strong = None;
@@ -1937,24 +2147,29 @@ impl App {
     }
 }
 
-/// Completa con Tab el nombre de módulo de `:v` / `:vs`.
-fn complete(buf: &str, modules: &[String]) -> String {
-    let Some((cmd, arg)) = buf.split_once(' ') else { return buf.to_string() };
-    if !matches!(cmd, "v" | "version" | "e" | "vs" | "vsplit" | "split" | "sp") {
-        return buf.to_string();
-    }
-    let hits: Vec<&String> = modules
-        .iter()
-        .filter(|m| m.to_lowercase().starts_with(&arg.to_lowercase()))
-        .collect();
-    // Con varias coincidencias, Tab va pasando a la siguiente.
-    let pick = match hits.iter().position(|m| m.eq_ignore_ascii_case(arg)) {
-        Some(i) => hits.get((i + 1) % hits.len()),
-        None => hits.first(),
-    };
-    match pick {
-        Some(m) => format!("{cmd} {m}"),
-        None => buf.to_string(),
+/// El nombre de una versión en las listas.
+fn version_label(c: &Conf) -> String {
+    if c.has_strongs() { format!("{} (Strong)", c.name) } else { c.name.clone() }
+}
+
+/// Las opciones de `:cmd` que empiezan por `arg`.
+fn completions(cmd: &str, arg: &str, modules: &[String]) -> Vec<String> {
+    let arg = norm(arg);
+    match cmd {
+        "set" | "se" => ["dict=derecha", "dict=izquierda", "dict=abajo"]
+            .iter()
+            .filter(|o| o.starts_with(&arg))
+            .map(|o| o.to_string())
+            .collect(),
+        "v" | "version" | "e" | "vs" | "vsplit" | "split" | "sp" => {
+            modules.iter().filter(|m| norm(m).starts_with(&arg)).cloned().collect()
+        }
+        "theme" | "tema" | "colorscheme" | "colo" => theme::THEMES
+            .iter()
+            .filter(|p| norm(p.key).starts_with(&arg) || norm(&p.name()).starts_with(&arg))
+            .map(|p| p.key.to_string())
+            .collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -1965,4 +2180,18 @@ fn reflow(s: &str) -> String {
         .map(|p| p.lines().map(str::trim).collect::<Vec<_>>().join(" "))
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completions_filter_versions_and_themes() {
+        let modules = vec!["NTV".to_string(), "RVR1960".to_string(), "SpaRV1909".to_string()];
+        assert_eq!(completions("v", "", &modules), modules);
+        assert_eq!(completions("vs", "s", &modules), vec!["SpaRV1909"]);
+        assert_eq!(completions("tema", "oce", &modules), vec!["oceano"]);
+        assert!(completions("q", "", &modules).is_empty());
+    }
 }

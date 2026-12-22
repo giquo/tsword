@@ -10,6 +10,35 @@ use std::fs;
 
 use crate::paths;
 
+/// Dónde va el panel del diccionario (`:set dict=…`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum DictPos {
+    #[default]
+    Right,
+    Left,
+    Bottom,
+}
+
+impl DictPos {
+    pub fn parse(s: &str) -> Option<DictPos> {
+        match s {
+            "derecha" | "right" => Some(DictPos::Right),
+            "izquierda" | "left" => Some(DictPos::Left),
+            "abajo" | "bottom" => Some(DictPos::Bottom),
+            _ => None,
+        }
+    }
+
+    /// Cómo se guarda.
+    fn key(self) -> &'static str {
+        match self {
+            DictPos::Right => "right",
+            DictPos::Left => "left",
+            DictPos::Bottom => "bottom",
+        }
+    }
+}
+
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct Saved {
     /// Módulos abiertos (uno por panel).
@@ -29,6 +58,7 @@ pub struct Saved {
     pub strongs: bool,
     /// Diccionario fijo en pantallas anchas.
     pub dict: bool,
+    pub dict_pos: DictPos,
     /// Clave del tema de colores.
     pub theme: Option<String>,
     /// Entrada abierta en el panel Strong: números, palabra y desplazamiento.
@@ -65,6 +95,7 @@ pub fn parse(text: &str) -> Saved {
             "word" => s.word = v.parse().ok(),
             "strongs" => s.strongs = v == "1",
             "dict" => s.dict = v == "1",
+            "dict.pos" => s.dict_pos = DictPos::parse(&v).unwrap_or_default(),
             "theme" => s.theme = Some(v),
             "strong" => s.strong = list(&v),
             "strong.word" => s.strong_word = Some(v),
@@ -117,6 +148,7 @@ pub fn encode(s: &Saved) -> String {
     }
     put("strongs", &u8::from(s.strongs));
     put("dict", &u8::from(s.dict));
+    put("dict.pos", &s.dict_pos.key());
     if let Some(t) = &s.theme {
         put("theme", t);
     }
@@ -170,6 +202,7 @@ mod tests {
             word: Some(4),
             strongs: true,
             dict: false,
+            dict_pos: DictPos::Left,
             theme: Some("bosque".into()),
             strong: vec!["G26".into(), "G25".into()],
             strong_word: Some("amor".into()),

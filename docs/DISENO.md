@@ -90,7 +90,7 @@ Los versículos resaltados van aparte, en `<datos>/highlights.txt`, por referenc
  NORMAL  Juan 3:16  SpaRV1909                                       Strong ✓  es
 ```
 
-Cuatro columnas: libros, capítulos, lectura y diccionario Strong (`K` lo llena; en pantallas anchas está siempre, salvo que se oculte con `gd`). Los paneles no llevan borde: cada uno tiene un fondo algo más claro que el de la pantalla, que asoma entre ellos (`░` en el dibujo), y el título va en su primera fila; el colorido sale del tema (`:tema`). Cada panel de lectura lleva la versión en el título; `Ctrl-w v` añade otro al lado y `Ctrl-w s` debajo.
+Paneles de lectura y diccionario Strong (`K` lo llena; en pantallas anchas está siempre, salvo que se oculte con `gd`). Los paneles no llevan borde: cada uno tiene un fondo algo más claro que el de la pantalla, que asoma entre ellos, y en su primera fila tres selectores: versión, libro y capítulo. `Ctrl-w v` añade otro panel al lado y `Ctrl-w s` debajo.
 
 ### Keymap (vim motions)
 
@@ -106,17 +106,21 @@ Cuatro columnas: libros, capítulos, lectura y diccionario Strong (`K` lo llena;
 | `H` / `M` / `L` | versículo arriba / al medio / abajo de la pantalla |
 | `Ctrl-d` / `Ctrl-u`, `Ctrl-f` / `Ctrl-b`, `Ctrl-e` / `Ctrl-y` | media página / página / una línea |
 | `zz` / `zt` / `zb` | centrar / arriba / abajo |
-| `/` | buscar en toda la Biblia, sin importar tildes (`n` / `N` para siguiente / anterior) |
-| `:find TEXTO` | lista todas las ocurrencias de una palabra o frase en la Biblia, con las coincidencias en negrilla y otro color; `Enter` va al versículo, `/` busca otra cosa, `Esc` cierra |
+| `/` | diálogo de búsqueda en toda la Biblia: busca mientras se escribe, sin importar tildes; `Tab` / `Shift-Tab` cambia de versión, `↑` `↓` (o `Ctrl-p` `Ctrl-n`) mueve, `Enter` va al versículo, `Esc` pasa a modo normal (`j` `k` `g` `G` `Ctrl-d` `Ctrl-u` mueven, `i` vuelve a escribir, `Esc` o `q` cierra). Junto a la lista se ve el capítulo del resultado marcado. Después, `n` / `N` para siguiente / anterior |
+| `g/` | reanudar la búsqueda: el diálogo como se dejó, en modo normal |
+| `:find TEXTO` | abre el mismo diálogo con ese texto ya escrito |
 | `K` | diccionario Strong de la palabra bajo el cursor (la primera con Strong, si no hay cursor) |
 | `gd` | mostrar / ocultar el panel del diccionario en pantallas anchas (oculto, `K` lo vuelve a abrir mientras haya una entrada) |
 | `s` | mostrar / ocultar números Strong |
 | `Ctrl-w v` / `Ctrl-w s` | abrir otra versión al lado / debajo (los paneles enlazados siguen el mismo versículo; se pueden combinar) |
 | `Ctrl-w b`, `:set sync` / `:set nosync` | enlazar / soltar el panel con foco: uno suelto ("suelto" en el título) se mueve por su cuenta; al enlazarlo, los demás enlazados saltan a su versículo |
-| `Ctrl-h` / `Ctrl-j` / `Ctrl-k` / `Ctrl-l` (o `Ctrl-w h/j/k/l`), `Ctrl-w w` | moverse (según la posición en pantalla) entre las columnas de libros y capítulos, los paneles y el panel Strong (con foco: `j`/`k` desplazan) |
-| en Libros / Capítulos | `j`/`k` mover, `gg`/`G` (`5G`), `Enter` o `l` elegir (libro → capítulos → lectura), `h` volver, `Esc` salir |
+| `Ctrl-h` / `Ctrl-j` / `Ctrl-k` / `Ctrl-l` (o `Ctrl-w h/j/k/l`), `Ctrl-w w` | moverse (según la posición en pantalla) entre los paneles y el panel Strong (con foco: `j`/`k` desplazan) |
+| en un selector | escribir filtra; `↑` `↓` o `Ctrl-p` `Ctrl-n` mueven (en la cuadrícula de capítulos, también `h` `j` `k` `l`), `Tab` / `Shift-Tab` pasa a otro selector, `Enter` elige (tras el libro, el capítulo), `Esc` cierra |
 | `Ctrl-w q` / `Ctrl-w o` | cerrar este panel / dejar solo este |
-| `gv` | pasar a la siguiente versión instalada |
+| `:set dict=derecha` / `izquierda` / `abajo` | dónde va el diccionario (se recuerda; en pantallas estrechas va abajo) |
+| `?` / `F1` | ayuda por secciones: `/` busca, `h`/`l` pliegan y abren, `Enter` ejecuta la tecla |
+| `gv` / `gb` / `gc` | selector de versión / libro / capítulo del panel con foco |
+| `:v` + `Tab` | menú con las versiones instaladas (también en `:vs`, `:sp` y `:tema`) |
 | `r` + color | abre un cuadro con los colores y su número; resalta la selección del modo visual o el versículo actual (`3r1`: este y los dos siguientes): `1`/`a` amarillo, `2`/`z` azul, `3`/`v` verde, `4`/`n` naranja, `5`/`u` propio, `x` quitar. El mismo color otra vez lo quita. Los colores salen del tema: una tonalidad apagada para temas oscuros y otra pastel para claros |
 | `m{a-z}` / `'{a-z}` / `''` | poner marcador / ir al marcador / volver al salto anterior |
 | `Ctrl-o` / `Ctrl-i` (Tab) | historial de saltos: atrás / adelante |

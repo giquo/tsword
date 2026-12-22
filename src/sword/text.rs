@@ -42,6 +42,8 @@ pub struct TextModule {
     latin1: bool,
     cipher: Option<Sapphire>,
     blocks: RefCell<HashMap<(u8, u32), Vec<u8>>>,
+    /// Archivos de índice ya leídos (vacío si no existe).
+    indexes: RefCell<HashMap<PathBuf, Vec<u8>>>,
 }
 
 fn read_at(path: &Path, pos: u64, len: usize) -> io::Result<Option<Vec<u8>>> {
@@ -106,12 +108,30 @@ impl TextModule {
             latin1: !conf.is_utf8(),
             cipher,
             blocks: RefCell::new(HashMap::new()),
+            indexes: RefCell::new(HashMap::new()),
         })
     }
 
     fn file(&self, testament: u8, ext: &str) -> PathBuf {
         let base = if testament == 1 { "ot" } else { "nt" };
         self.dir.join(format!("{base}{ext}"))
+    }
+
+    /// `len` bytes desde `pos` de un archivo de índice, que se lee entero la
+    /// primera vez.
+    fn index_at(&self, testament: u8, ext: &str, pos: u64, len: usize) -> io::Result<Option<Vec<u8>>> {
+        let path = self.file(testament, ext);
+        let mut cache = self.indexes.borrow_mut();
+        if !cache.contains_key(&path) {
+            let data = match std::fs::read(&path) {
+                Ok(d) => d,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+                Err(e) => return Err(e),
+            };
+            cache.insert(path.clone(), data);
+        }
+        let start = pos as usize;
+        Ok(cache[&path].get(start..start + len).map(<[u8]>::to_vec))
     }
 
     /// Texto crudo (con su marcado) de la entrada `index` del testamento;
@@ -121,7 +141,7 @@ impl TextModule {
             Layout::Compressed { wide } => self.compressed_entry(testament, index, wide)?,
             Layout::Raw { wide } => {
                 let size = if wide { 8 } else { 6 };
-                let Some(idx) = read_at(&self.file(testament, ".vss"), index * size, size as usize)? else {
+                let Some(idx) = self.index_at(testament, ".vss", index * size, size as usize)? else {
                     return Ok(None);
                 };
                 let len = if wide { u32le(&idx[4..]) as usize } else { u16le(&idx[4..]) as usize };
@@ -140,7 +160,7 @@ impl TextModule {
 
     fn compressed_entry(&self, testament: u8, index: u64, wide: bool) -> Result<Option<Vec<u8>>, Error> {
         let size = if wide { 12 } else { 10 };
-        let Some(idx) = read_at(&self.file(testament, ".bzv"), index * size, size as usize)? else {
+        let Some(idx) = self.index_at(testament, ".bzv", index * size, size as usize)? else {
             return Ok(None);
         };
         let block = u32le(&idx);
@@ -151,7 +171,7 @@ impl TextModule {
         }
         let mut cache = self.blocks.borrow_mut();
         if let std::collections::hash_map::Entry::Vacant(e) = cache.entry((testament, block)) {
-            let Some(b) = read_at(&self.file(testament, ".bzs"), block as u64 * 12, 12)? else {
+            let Some(b) = self.index_at(testament, ".bzs", block as u64 * 12, 12)? else {
                 return Ok(None);
             };
             let Some(mut raw) = read_at(&self.file(testament, ".bzz"), u32le(&b) as u64, u32le(&b[4..]) as usize)?

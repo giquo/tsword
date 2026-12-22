@@ -107,7 +107,7 @@ pub fn display_name(book: &BookDef) -> String {
         .replacen("I ", "1 ", 1)
 }
 
-fn norm(s: &str) -> String {
+pub fn norm(s: &str) -> String {
     deunicode::deunicode(s)
         .to_lowercase()
         .chars()
@@ -115,7 +115,7 @@ fn norm(s: &str) -> String {
         .collect()
 }
 
-fn aliases(book: &BookDef) -> Vec<String> {
+pub fn aliases(book: &BookDef) -> Vec<String> {
     let mut v = vec![norm(book.osis), norm(book.name), norm(&display_name(book))];
     v.push(norm(
         &book.name.replacen("III ", "3", 1).replacen("II ", "2", 1).replacen("I ", "1", 1),

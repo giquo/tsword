@@ -3,23 +3,26 @@
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Cell, Clear, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::widgets::{Block, Cell, Clear, List, ListItem, ListState, Paragraph, Row, Table, TableState, Wrap};
 use ratatui::Frame;
 use unicode_width::UnicodeWidthStr;
 
-use super::app::{Align, App, HighlightMenu, Mode, Overlay, Side, ThemePicker};
-use super::finder::{self, Finder, Hit};
+use super::app::{Align, App, HighlightMenu, Mode, Overlay, ThemePicker};
+use super::finder::{self, Finder, Hit, Index};
+use super::help::{self, Help};
 use super::highlight;
 use super::packages::Packages;
+use super::picker::{Kind, Picker};
+use super::state::DictPos;
 use super::text;
 use super::theme::{self, Palette};
 use crate::i18n::{t, tf};
 use crate::sword::books;
 
 const SCROLLOFF: usize = 2;
-/// Ancho desde el que se ven las cuatro columnas.
+/// Ancho desde el que el diccionario está siempre a la vista.
 const WIDE: u16 = 110;
-/// Ancho desde el que se ve la columna de capítulos y el diccionario al lado.
+/// Ancho desde el que el diccionario cabe al lado.
 const MEDIUM: u16 = 72;
 
 pub fn draw(f: &mut Frame, app: &mut App) {
@@ -27,45 +30,34 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         Layout::vertical([Constraint::Min(3), Constraint::Length(1), Constraint::Length(1)]).areas(f.area());
     f.render_widget(Block::new().style(Style::new().bg(theme::current().base).fg(theme::current().fg)), f.area());
 
-    // Cuatro columnas: libros | capítulos | lectura | diccionario. En
-    // pantallas estrechas se ocultan las que sobran: libros y capítulos
-    // solo aparecen con foco (Ctrl-w h), y el diccionario solo con una
-    // entrada abierta (K), debajo del texto si no cabe al lado. En pantallas
-    // anchas el diccionario está siempre, salvo que se oculte con `gd`.
+    // Los paneles de lectura y el diccionario, que va donde diga
+    // `:set dict=…`. A los lados, en pantallas anchas está siempre (salvo que
+    // se oculte con `gd`); en las medianas solo con una entrada abierta (K)
+    // y en las estrechas pasa abajo.
     let wide = main.width >= WIDE;
     let medium = main.width >= MEDIUM;
-    let side = app.side.is_some() && !app.panes.is_empty();
     let has_strong = app.strong.is_some();
-    let show_books = side || (wide && !app.panes.is_empty());
-    let show_chapters = side || (medium && !app.panes.is_empty());
-    let dict_right = (wide && app.show_dict) || (medium && has_strong);
-    let dict_below = !dict_right && has_strong;
+    let side = app.dict_pos != DictPos::Bottom;
+    let beside = side && ((wide && app.show_dict) || (medium && has_strong));
+    let below = !beside && (has_strong || (!side && app.show_dict));
+    app.dict_at = if beside { app.dict_pos } else { DictPos::Bottom };
 
-    let books_w = if show_books { side_books_width(app) } else { 0 };
-    let chap_w = if show_chapters { 8 } else { 0 };
-    let dict_w = if dict_right { (main.width / 4).clamp(24.min(main.width), 50) } else { 0 };
-    let [books, chapters, center, dict] = Layout::horizontal([
-        Constraint::Length(books_w),
-        Constraint::Length(chap_w),
-        Constraint::Min(20),
-        Constraint::Length(dict_w),
-    ])
-    .areas(main);
-    let (reader, dict) = if dict_below {
-        let [r, d] = Layout::vertical([Constraint::Percentage(55), Constraint::Percentage(45)]).areas(center);
+    let dict_w = if beside { (main.width / 4).clamp(24.min(main.width), 50) } else { 0 };
+    let (reader, dict) = if below {
+        // Sin entrada abierta basta con poco alto.
+        let share = if has_strong { 40 } else { 20 };
+        let [r, d] = Layout::vertical([Constraint::Percentage(100 - share), Constraint::Percentage(share)]).areas(main);
+        (r, d)
+    } else if app.dict_pos == DictPos::Left {
+        let [d, r] = Layout::horizontal([Constraint::Length(dict_w), Constraint::Min(20)]).areas(main);
         (r, d)
     } else {
-        (center, dict)
+        let [r, d] = Layout::horizontal([Constraint::Min(20), Constraint::Length(dict_w)]).areas(main);
+        (r, d)
     };
 
-    if show_books {
-        draw_books(f, app, books, main);
-    }
-    if show_chapters {
-        draw_chapters(f, app, chapters, main);
-    }
     draw_panes(f, app, reader, main);
-    if dict_right || dict_below {
+    if beside || below {
         draw_strong(f, app, dict, main);
     }
     draw_status(f, app, status);
@@ -76,11 +68,13 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 
     match &mut app.overlay {
         Overlay::Packages(p) => draw_packages(f, p, main),
-        Overlay::Help { scroll } => draw_help(f, scroll, main),
+        Overlay::Help(h) => draw_help(f, h, main),
         Overlay::Finder(fd) => draw_finder(f, fd, main),
+        Overlay::Picker(p) => draw_picker(f, p, app.selector_rects[p.kind as usize], main),
         Overlay::Themes(p) => draw_themes(f, p, app.show_strongs, main),
         Overlay::None => {}
     }
+    draw_completion(f, app, main);
 }
 
 /// Título de un panel: amarillo con el foco, gris sin él.
@@ -93,12 +87,12 @@ fn title(text: String, focused: bool) -> Span<'static> {
 /// título en la primera fila. Si hay otro panel a la derecha o debajo
 /// (dentro de `bounds`), deja una celda libre para que se vea el fondo de
 /// la pantalla entre los dos. Devuelve el área para el contenido.
-fn panel(f: &mut Frame, rect: Rect, bounds: Rect, title: Span, bg: Color) -> Rect {
+fn panel(f: &mut Frame, rect: Rect, bounds: Rect, title: impl Into<Line<'static>>, bg: Color) -> Rect {
     panel_in(f, theme::current(), rect, bounds, title, bg)
 }
 
 /// [`panel`] con los colores de `pal` (la vista previa de los temas).
-fn panel_in(f: &mut Frame, pal: &Palette, rect: Rect, bounds: Rect, title: Span, bg: Color) -> Rect {
+fn panel_in(f: &mut Frame, pal: &Palette, rect: Rect, bounds: Rect, title: impl Into<Line<'static>>, bg: Color) -> Rect {
     let mut r = rect;
     if r.right() < bounds.right() && r.width > 1 {
         r.width -= 1;
@@ -111,7 +105,7 @@ fn panel_in(f: &mut Frame, pal: &Palette, rect: Rect, bounds: Rect, title: Span,
         return r;
     }
     let [head, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(r);
-    f.render_widget(Paragraph::new(title), head);
+    f.render_widget(Paragraph::new(title.into()), head);
     body
 }
 
@@ -130,16 +124,40 @@ fn draw_panes(f: &mut Frame, app: &mut App, area: Rect, bounds: Rect) {
     app.pane_rects = areas.clone();
     let theme = theme::current().text();
     for (i, &rect) in areas.iter().enumerate() {
-        let focused = i == app.focus && !app.strong_focus && app.side.is_none();
+        let focused = i == app.focus && !app.strong_focus;
         let pos = app.pane_pos(i);
         let pane = &app.panes[i];
 
-        // Cada panel lleva su propio fondo, con la versión en el título.
-        let mut head = format!(" {} · {} {} ", pane.bible.name(), books::display_name(pane.bible.book(pos)), pos.chapter);
-        if !pane.linked && app.panes.len() > 1 {
-            head.push_str(&format!("· {} ", t("tui.free")));
+        // Cada panel lleva su propio fondo y, arriba, sus selectores de
+        // versión, libro y capítulo.
+        let open = match &app.overlay {
+            Overlay::Picker(p) if i == app.focus => Some(p.kind as usize),
+            _ => None,
+        };
+        let chips = [
+            pane.bible.name().to_string(),
+            books::display_name(pane.bible.book(pos)),
+            pos.chapter.to_string(),
+        ];
+        let mut head = Vec::new();
+        let mut x = rect.x;
+        for (k, chip) in chips.into_iter().enumerate() {
+            let chip = format!(" {chip} ▾ ");
+            let width = chip.width() as u16;
+            if i == app.focus {
+                app.selector_rects[k] = Rect { x, y: rect.y, width, height: 1 };
+            }
+            x = x.saturating_add(width);
+            let mut span = title(chip, focused);
+            if open == Some(k) {
+                span.style = span.style.bg(theme::current().sel);
+            }
+            head.push(span);
         }
-        let inner = panel(f, rect, bounds, title(head, focused), panel_bg(focused)).inner(Margin::new(2, 0));
+        if !pane.linked && app.panes.len() > 1 {
+            head.push(title(format!(" · {} ", t("tui.free")), focused));
+        }
+        let inner = panel(f, rect, bounds, Line::from(head), panel_bg(focused)).inner(Margin::new(2, 0));
 
         let height = inner.height as usize;
         if pane.verses.is_empty() {
@@ -189,60 +207,95 @@ fn draw_panes(f: &mut Frame, app: &mut App, area: Rect, bounds: Rect) {
     app.align = None;
 }
 
-/// Ancho de la columna de libros: el nombre más largo más el margen.
-fn side_books_width(app: &App) -> u16 {
-    let Some(b) = app.main() else { return 0 };
-    let w = b.sys.books.iter().map(|b| books::display_name(b).width()).max().unwrap_or(10);
-    (w as u16 + 4).min(24)
-}
-
-/// Lista con la fila `sel` resaltada, desplazada para que se vea.
-#[allow(clippy::too_many_arguments)]
-fn draw_list(f: &mut Frame, area: Rect, bounds: Rect, name: &str, items: Vec<String>, sel: usize, current: Option<usize>, focused: bool) {
-    let inner = panel(f, area, bounds, title(format!(" {name} "), focused), panel_bg(focused));
-    let height = inner.height as usize;
-    if height == 0 {
+/// El desplegable de un selector, justo debajo de su botón.
+fn draw_picker(f: &mut Frame, p: &mut Picker, anchor: Rect, area: Rect) {
+    let pal = theme::current();
+    let grid = p.kind == Kind::Chapter;
+    let labels = p.items.iter().map(|i| i.label.width()).max().unwrap_or(0);
+    let (width, rows) = if grid {
+        (6 * 5 + 2, p.matches.len().div_ceil(6))
+    } else {
+        (labels.max(16) + 6, p.matches.len())
+    };
+    let width = (width as u16).min(area.width);
+    let y = anchor.y + 1;
+    // Las filas, la línea del filtro y el margen de abajo.
+    let height = (rows.max(1) as u16 + 2).min(area.bottom().saturating_sub(y));
+    let x = anchor.x.min(area.right().saturating_sub(width));
+    let rect = Rect { x, y, width, height };
+    f.render_widget(Clear, rect);
+    f.render_widget(Block::new().style(Style::new().bg(pal.overlay).fg(pal.fg)), rect);
+    if height < 2 {
         return;
     }
-    let top = sel.saturating_sub(height / 2).min(items.len().saturating_sub(height));
-    let lines: Vec<Line> = items
-        .into_iter()
-        .enumerate()
-        .skip(top)
-        .take(height)
-        .map(|(i, name)| {
-            let mut style = Style::new();
-            if Some(i) == current {
-                style = style.fg(theme::current().accent).add_modifier(Modifier::BOLD);
-            }
-            if i == sel {
-                style = style.bg(if focused { theme::current().sel } else { theme::current().sel_dim });
-            }
-            Line::styled(format!(" {name:<w$}", w = inner.width.saturating_sub(1) as usize), style)
-        })
-        .collect();
-    f.render_widget(Paragraph::new(lines), inner);
-}
+    let [query, body, _] =
+        Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(1)]).areas(rect);
+    let body = body.inner(Margin::new(1, 0));
+    f.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled(" / ", Style::new().fg(pal.accent).add_modifier(Modifier::BOLD)),
+            Span::raw(p.query.clone()),
+        ])),
+        query,
+    );
+    f.set_cursor_position((query.x + 3 + p.query.width() as u16, query.y));
 
-fn draw_books(f: &mut Frame, app: &App, area: Rect, bounds: Rect) {
-    let Some(b) = app.main() else { return };
-    let focused = app.side.is_some();
-    let names = b.sys.books.iter().map(books::display_name).collect();
-    let sel = if focused { app.side_book } else { app.pos.book };
-    draw_list(f, area, bounds, &t("side.books"), names, sel, Some(app.pos.book), app.side == Some(Side::Books));
-}
-
-fn draw_chapters(f: &mut Frame, app: &App, area: Rect, bounds: Rect) {
-    let focused = app.side.is_some();
-    let (book, sel) = if focused { (app.side_book, app.side_chapter) } else { (app.pos.book, app.pos.chapter) };
-    let n = if focused {
-        app.side_chapters()
-    } else {
-        app.main().map(|b| b.book(app.pos).chapters()).unwrap_or(1)
+    let style = |i: usize| {
+        let mut s = Style::new();
+        if i == p.current {
+            s = s.fg(pal.accent).add_modifier(Modifier::BOLD);
+        }
+        s
     };
-    let items = (1..=n).map(|c| c.to_string()).collect();
-    let current = (book == app.pos.book).then(|| app.pos.chapter as usize - 1);
-    draw_list(f, area, bounds, &t("side.chapters"), items, sel as usize - 1, current, app.side == Some(Side::Chapters));
+    if grid {
+        p.columns = (body.width as usize / 5).max(1);
+        let row = p.selected / p.columns;
+        let visible = body.height.max(1) as usize;
+        p.offset = p.offset.min(row).max((row + 1).saturating_sub(visible));
+        let lines: Vec<Line> = p
+            .matches
+            .chunks(p.columns)
+            .enumerate()
+            .skip(p.offset)
+            .take(visible)
+            .map(|(r, chunk)| {
+                let cells = chunk.iter().enumerate().map(|(c, &i)| {
+                    let mut s = style(i);
+                    if r * p.columns + c == p.selected {
+                        s = s.bg(pal.sel);
+                    }
+                    Span::styled(format!(" {:>3} ", p.items[i].label), s)
+                });
+                Line::from(cells.collect::<Vec<_>>())
+            })
+            .collect();
+        f.render_widget(Paragraph::new(lines), body);
+    } else {
+        p.columns = 1;
+        let items: Vec<ListItem> =
+            p.matches.iter().map(|&i| ListItem::new(p.items[i].label.clone()).style(style(i))).collect();
+        let list = List::new(items).highlight_style(Style::new().bg(pal.sel)).highlight_symbol("▌ ");
+        let mut state = ListState::default().with_offset(p.offset).with_selected(Some(p.selected));
+        f.render_stateful_widget(list, body, &mut state);
+        p.offset = state.offset();
+    }
+}
+
+/// El menú de `Tab`, encima de la línea de comandos.
+fn draw_completion(f: &mut Frame, app: &App, area: Rect) {
+    let Some(c) = &app.completion else { return };
+    let pal = theme::current();
+    let width = (c.labels.iter().map(|i| i.width()).max().unwrap_or(0).max(12) as u16 + 4).min(area.width);
+    let height = (c.labels.len() as u16).min(area.height);
+    let rect = Rect { x: area.x, y: area.bottom() - height, width, height };
+    f.render_widget(Clear, rect);
+    let items: Vec<ListItem> = c.labels.iter().map(|i| ListItem::new(i.clone())).collect();
+    let list = List::new(items)
+        .style(Style::new().bg(pal.overlay).fg(pal.fg))
+        .highlight_style(Style::new().bg(pal.sel))
+        .highlight_symbol("▌ ");
+    let mut state = ListState::default().with_selected(Some(c.selected));
+    f.render_stateful_widget(list, rect, &mut state);
 }
 
 fn draw_strong(f: &mut Frame, app: &mut App, area: Rect, bounds: Rect) {
@@ -277,15 +330,13 @@ fn draw_strong(f: &mut Frame, app: &mut App, area: Rect, bounds: Rect) {
 fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     let (mode, color) = match (&app.mode, &app.overlay) {
         (Mode::Command(_), _) => (t("mode.command"), Color::Blue),
-        (Mode::Search { .. }, _) => (t("mode.search"), Color::Magenta),
         (_, Overlay::Packages(_)) => (t("mode.packages"), Color::Green),
-        (_, Overlay::Help { .. }) => (t("mode.help"), Color::Cyan),
+        (_, Overlay::Help(_)) => (t("mode.help"), Color::Cyan),
         (_, Overlay::Finder(_)) => (t("mode.finder"), Color::Magenta),
+        (_, Overlay::Picker(_)) => (t("mode.select"), Color::Cyan),
         (_, Overlay::Themes(_)) => (t("mode.themes"), theme::current().accent),
         _ if app.visual.is_some() => (t("mode.visual"), Color::Magenta),
         _ if app.strong_focus => ("STRONG".to_string(), Color::Yellow),
-        _ if app.side == Some(Side::Books) => (t("mode.books"), Color::Cyan),
-        _ if app.side == Some(Side::Chapters) => (t("mode.chapters"), Color::Cyan),
         _ => (t("mode.normal"), theme::current().accent),
     };
     let mut left = vec![
@@ -309,11 +360,6 @@ fn draw_cmdline(f: &mut Frame, app: &App, area: Rect) {
         Mode::Command(buf) => {
             f.render_widget(Paragraph::new(format!(":{buf}")), area);
             f.set_cursor_position((area.x + 1 + buf.width() as u16, area.y));
-        }
-        Mode::Search { forward, text } => {
-            let c = if *forward { '/' } else { '?' };
-            f.render_widget(Paragraph::new(format!("{c}{text}")), area);
-            f.set_cursor_position((area.x + 1 + text.width() as u16, area.y));
         }
         Mode::Normal => {
             if let Some((msg, err)) = &app.message {
@@ -473,49 +519,21 @@ fn draw_packages(f: &mut Frame, p: &mut Packages, area: Rect) {
     f.render_widget(Paragraph::new(keys_line), keys);
 }
 
-/// (teclas, clave de traducción)
-const HELP: &[(&str, &str)] = &[
-    ("j k", "help.jk"),
-    ("w b  W B", "help.wb"),
-    ("{ }", "help.chapter"),
-    ("[[ ]]", "help.book"),
-    ("gg G  12G", "help.gg"),
-    ("^d ^u ^f ^b", "help.page"),
-    ("^e ^y", "help.scroll"),
-    ("H M L", "help.hml"),
-    ("zz zt zb", "help.zz"),
-    (":Jn 3:16  :16", "help.goto"),
-    ("?  F1", "help.help"),
-    ("/  n N", "help.search"),
-    (":find TEXTO", "help.find"),
-    ("v V  y  Y", "help.visual"),
-    ("r1-5  ra rz rv rn ru  rx", "help.highlight"),
-    (":hl COLOR  :hl user #RRGGBB", "help.hl_cmd"),
-    ("K", "help.k"),
-    ("gd  :set nodict", "help.dict"),
-    ("s", "help.s"),
-    ("^h ^j ^k ^l", "help.move"),
-    ("^w v/s  ^w q  ^w o", "help.window"),
-    ("^w b  :set nosync", "help.sync"),
-    (":v MOD  gv", "help.version"),
-    ("m{a-z}  '{a-z}  ''", "help.marks"),
-    ("^o ^i", "help.jumps"),
-    ("gp", "help.gp"),
-    (":tema  :tema NOMBRE", "help.theme"),
-    (":strong G26", "help.strong"),
-    (":set strongs", "help.set"),
-    ("q  :q", "help.q"),
-];
-
-/// Resultados de `:find`: consulta, estado y una línea por versículo, con
-/// las coincidencias en otro color y en negrilla.
+/// Diálogo de búsqueda: consulta, versiones, estado y una línea por
+/// versículo, con las coincidencias en otro color y en negrilla.
 fn draw_finder(f: &mut Frame, fd: &mut Finder, area: Rect) {
     let rect = centered(area, 90, 85);
     f.render_widget(Clear, rect);
+    let pal = theme::current();
     let head = Span::styled(format!(" {} ", t("finder.title")), Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD));
-    let inner = panel(f, rect, rect, head, theme::current().overlay).inner(Margin::new(1, 0));
-    let [qline, status, list] =
-        Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(1)]).areas(inner);
+    let inner = panel(f, rect, rect, head, pal.overlay).inner(Margin::new(1, 0));
+    let [qline, vline, status, body] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Min(1),
+    ])
+    .areas(inner);
 
     f.render_widget(
         Paragraph::new(Line::from(vec![
@@ -524,24 +542,50 @@ fn draw_finder(f: &mut Frame, fd: &mut Finder, area: Rect) {
         ])),
         qline,
     );
-    if fd.typing {
+    if !fd.normal {
         f.set_cursor_position((qline.x + 2 + fd.query.width() as u16, qline.y));
     }
 
-    let status_text = if !fd.searched {
+    // Las versiones en fila; si no caben, se corre hasta ver la elegida.
+    let mut spans = Vec::new();
+    let (mut x, mut end) = (0, 0);
+    for (i, name) in fd.versions.iter().enumerate() {
+        let style = if i == fd.version {
+            Style::new().fg(Color::Black).bg(Color::Magenta).add_modifier(Modifier::BOLD)
+        } else {
+            Style::new().fg(pal.dim)
+        };
+        let chip = format!(" {name} ");
+        x += chip.width();
+        if i == fd.version {
+            end = x;
+        }
+        spans.push(Span::styled(chip, style));
+    }
+    let shift = end.saturating_sub(vline.width as usize) as u16;
+    f.render_widget(Paragraph::new(Line::from(spans)).scroll((0, shift)), vline);
+
+    let summary = if fd.index.is_none() {
+        tf("finder.indexing", &[("module", &fd.version_name())])
+    } else if fd.query.trim().is_empty() {
         t("finder.start")
     } else if fd.hits.is_empty() {
         tf("finder.none", &[("text", &fd.query)])
     } else {
-        let mut s = tf("finder.count", &[("n", &fd.hits.len())]);
-        if fd.truncated {
-            s.push_str(&format!("  {}", tf("finder.truncated", &[("n", &finder::LIMIT)])));
-        }
-        s.push_str(&format!("  ·  {}", t("finder.hint")));
-        s
+        tf("finder.count", &[("n", &fd.hits.len())])
     };
-    f.render_widget(Paragraph::new(Line::styled(status_text, Style::new().fg(theme::current().dim))), status);
+    let status_text = format!("{}  ·  {}", summary, t(if fd.normal { "finder.hint_normal" } else { "finder.hint" }));
+    f.render_widget(Paragraph::new(Line::styled(status_text, Style::new().fg(pal.dim))), status);
 
+    // La vista previa al lado si hay ancho; si no, debajo.
+    let (list, preview) = if body.width >= 100 {
+        let [l, _, p] =
+            Layout::horizontal([Constraint::Percentage(55), Constraint::Length(1), Constraint::Min(20)]).areas(body);
+        (l, p)
+    } else {
+        let [l, p] = Layout::vertical([Constraint::Percentage(55), Constraint::Min(0)]).areas(body);
+        (l, p)
+    };
     let h = list.height as usize;
     if fd.selected < fd.scroll {
         fd.scroll = fd.selected;
@@ -549,24 +593,98 @@ fn draw_finder(f: &mut Frame, fd: &mut Finder, area: Rect) {
     if h > 0 && fd.selected >= fd.scroll + h {
         fd.scroll = fd.selected + 1 - h;
     }
-    let label_w = fd.hits.iter().map(|h| h.label.width()).max().unwrap_or(0);
+    let Some(index) = &fd.index else { return };
+    // Solo se preparan los resultados que se ven.
+    let visible: Vec<Hit> = fd.hits.iter().skip(fd.scroll).take(h).map(|&i| index.hit(i, &fd.query)).collect();
+    let label_w = visible.iter().map(|h| h.label.width()).max().unwrap_or(0);
     let avail = (list.width as usize).saturating_sub(label_w + 2).max(10);
-    let lines: Vec<Line> = fd
-        .hits
+    let lines: Vec<Line> = visible
         .iter()
         .enumerate()
-        .skip(fd.scroll)
-        .take(h)
         .map(|(i, hit)| {
             let line = finder_line(hit, label_w, avail);
-            if i == fd.selected {
-                line.style(Style::new().bg(theme::current().sel))
+            if fd.scroll + i == fd.selected {
+                line.style(Style::new().bg(pal.sel))
             } else {
                 line
             }
         })
         .collect();
     f.render_widget(Paragraph::new(lines), list);
+    if let Some(&i) = fd.hits.get(fd.selected) {
+        draw_finder_preview(f, index, i, &fd.query, preview);
+    }
+}
+
+/// El capítulo alrededor del resultado marcado.
+fn draw_finder_preview(f: &mut Frame, index: &Index, hit: u32, query: &str, area: Rect) {
+    let pal = theme::current();
+    f.render_widget(Block::new().style(Style::new().bg(pal.panel)), area);
+    let area = area.inner(Margin::new(1, 0));
+    if area.height < 2 || area.width < 10 {
+        return;
+    }
+    let [head, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);
+    let title = Span::styled(index.label(hit), Style::new().fg(pal.accent).add_modifier(Modifier::BOLD));
+    f.render_widget(Paragraph::new(Line::from(title)), head);
+
+    let mut lines = Vec::new();
+    // Líneas que ocupa el versículo marcado.
+    let (mut from, mut to) = (0, 0);
+    for i in index.chapter_of(hit) {
+        let (num, plain) = index.verse(i);
+        let base = if i == hit { Style::new().bg(pal.sel) } else { Style::new() };
+        if i == hit {
+            from = lines.len();
+        }
+        let prefix = format!("{num} ");
+        let marks = finder::find_marks(plain, query);
+        lines.extend(wrap_marked(&prefix, plain, &marks, body.width as usize).into_iter().map(|l| l.style(base)));
+        if i == hit {
+            to = lines.len();
+        }
+    }
+    // El versículo centrado, sin dejar hueco al final; si no cabe entero,
+    // desde su primera línea.
+    let h = body.height as usize;
+    let top = from
+        .saturating_sub(h.saturating_sub(to - from) / 2)
+        .min(lines.len().saturating_sub(h).max(to.saturating_sub(h)))
+        .min(from);
+    f.render_widget(Paragraph::new(lines.into_iter().skip(top).take(h).collect::<Vec<_>>()), body);
+}
+
+/// Parte `plain` en líneas de `width` columnas, por palabras, con las
+/// coincidencias resaltadas. `prefix` es el número del versículo.
+fn wrap_marked(prefix: &str, plain: &str, marks: &[(usize, usize)], width: usize) -> Vec<Line<'static>> {
+    let dim = Style::new().fg(theme::current().dim);
+    let hl = Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD);
+    let mut lines = Vec::new();
+    let mut spans = vec![Span::styled(prefix.to_string(), dim)];
+    let mut used = prefix.width();
+    let mut at = 0;
+    for word in plain.split_inclusive(char::is_whitespace) {
+        if used + word.trim_end().width() > width && used > 0 {
+            lines.push(Line::from(std::mem::take(&mut spans)));
+            used = 0;
+        }
+        used += word.width();
+        // La palabra, en tramos marcados y sin marcar.
+        let mut run = String::new();
+        let mut cur = false;
+        for c in word.chars() {
+            let marked = marks.iter().any(|&(a, b)| at >= a && at < b);
+            if marked != cur && !run.is_empty() {
+                spans.push(Span::styled(std::mem::take(&mut run), if cur { hl } else { Style::new() }));
+            }
+            cur = marked;
+            run.push(c);
+            at += 1;
+        }
+        spans.push(Span::styled(run, if cur { hl } else { Style::new() }));
+    }
+    lines.push(Line::from(spans));
+    lines
 }
 
 /// Una línea de resultado: referencia y un trozo del versículo alrededor de
@@ -611,23 +729,87 @@ fn finder_line(hit: &Hit, label_w: usize, avail: usize) -> Line<'static> {
     Line::from(spans)
 }
 
-fn draw_help(f: &mut Frame, scroll: &mut usize, area: Rect) {
-    let rect = centered(area, 70, 85);
+fn draw_help(f: &mut Frame, h: &mut Help, area: Rect) {
+    let pal = theme::current();
+    let width = area.width.saturating_sub(4).clamp(40.min(area.width), 100);
+    let height = area.height.saturating_sub(2).max(8.min(area.height));
+    let rect = Rect { x: area.x + (area.width - width) / 2, y: area.y + (area.height - height) / 2, width, height };
     f.render_widget(Clear, rect);
-    let head = Span::styled(format!(" {} ", t("help.title")), Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD));
-    let inner = panel(f, rect, rect, head, theme::current().overlay);
-    let lines: Vec<Line> = HELP
+    let context = t(help::SECTIONS[h.first].0);
+    let head = Span::styled(
+        format!(" {} ", tf("help.title", &[("where", &context)])),
+        Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+    );
+    let inner = panel(f, rect, rect, head, pal.overlay).inner(Margin::new(1, 0));
+    let [search, rule, list, hint] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Min(1),
+        Constraint::Length(1),
+    ])
+    .areas(inner);
+
+    let dim = Style::new().fg(pal.dim);
+    let search_line = if h.typing || !h.filter.is_empty() {
+        Line::from(vec![
+            Span::styled("/ ", Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD)),
+            Span::raw(h.filter.clone()),
+        ])
+    } else {
+        Line::styled(t("help.search_hint"), dim)
+    };
+    f.render_widget(Paragraph::new(search_line), search);
+    if h.typing {
+        f.set_cursor_position((search.x + 2 + h.filter.width() as u16, search.y));
+    }
+    f.render_widget(Paragraph::new(Line::styled("─".repeat(rule.width as usize), dim)), rule);
+    let keys_hint = t(if h.typing { "help.hint_typing" } else { "help.hint" });
+    f.render_widget(Paragraph::new(Line::styled(keys_hint, dim)), hint);
+
+    let rows = h.rows();
+    if rows.is_empty() {
+        f.render_widget(Paragraph::new(Line::styled(t("help.none"), dim)), list);
+        return;
+    }
+    h.cursor = h.cursor.min(rows.len() - 1);
+    let visible = list.height.max(1) as usize;
+    h.top = h
+        .top
+        .min(h.cursor)
+        .max((h.cursor + 1).saturating_sub(visible))
+        .min(rows.len().saturating_sub(visible));
+    // Las teclas, a la derecha; en pantallas estrechas, sin pasar de 2/5.
+    let keys_w = help::SECTIONS
         .iter()
-        .map(|(k, d)| {
-            Line::from(vec![
-                Span::styled(format!("  {k:<28}"), Style::new().fg(theme::current().accent)),
-                Span::raw(t(d)),
-            ])
-        })
-        .chain([Line::raw(""), Line::styled(format!("  {}", tf("help.close", &[])), Style::new().fg(theme::current().dim))])
-        .collect();
-    *scroll = (*scroll).min(lines.len().saturating_sub(inner.height as usize));
-    f.render_widget(Paragraph::new(lines).scroll((*scroll as u16, 0)), inner);
+        .flat_map(|s| s.1.iter())
+        .map(|e| e.0.width() as u16)
+        .max()
+        .unwrap_or(0)
+        .min(list.width * 2 / 5);
+    for (y, (i, row)) in rows.iter().enumerate().skip(h.top).take(visible).enumerate() {
+        let line = Rect { y: list.y + y as u16, height: 1, ..list };
+        if i == h.cursor {
+            f.render_widget(Block::new().style(Style::new().bg(pal.sel)), line);
+        }
+        let [desc_area, _, keys_area] =
+            Layout::horizontal([Constraint::Min(1), Constraint::Length(1), Constraint::Length(keys_w)]).areas(line);
+        match row {
+            help::Row::Head { section, count, open } => {
+                let arrow = if *open { "▾" } else { "▸" };
+                let name = format!("{arrow} {}", t(help::SECTIONS[*section].0));
+                let style = Style::new().fg(pal.accent).add_modifier(Modifier::BOLD);
+                f.render_widget(Paragraph::new(Line::styled(name, style)), desc_area);
+                if !*open {
+                    f.render_widget(Paragraph::new(Line::styled(count.to_string(), dim)), keys_area);
+                }
+            }
+            help::Row::Key { entry, .. } => {
+                f.render_widget(Paragraph::new(format!("  {}", t(entry.1))), desc_area);
+                let style = Style::new().fg(pal.accent);
+                f.render_widget(Paragraph::new(Line::styled(entry.0, style)), keys_area);
+            }
+        }
+    }
 }
 
 /// Cuadro de temas: a la izquierda los nombres, cada uno con sus colores;
