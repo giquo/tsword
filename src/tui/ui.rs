@@ -586,11 +586,25 @@ fn draw_finder(f: &mut Frame, fd: &mut Finder, area: Rect) {
     let pal = theme::current();
     let head = Span::styled(format!(" {} ", t("finder.title")), Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD));
     let inner = panel(f, rect, rect, head, pal.overlay).inner(Margin::new(1, 0));
-    let [qline, vline, status, body] = Layout::vertical([
+    // Abajo, a un lado cuántos resultados hay y al otro las teclas; si no
+    // caben en una línea, en dos.
+    let summary = if fd.index.is_none() {
+        tf("finder.indexing", &[("module", &fd.version_name())])
+    } else if fd.query.trim().is_empty() {
+        t("finder.start")
+    } else if fd.hits.is_empty() {
+        tf("finder.none", &[("text", &fd.query)])
+    } else {
+        tf("finder.count", &[("n", &fd.hits.len())])
+    };
+    let hint = t(if fd.normal { "finder.hint_normal" } else { "finder.hint" });
+    let stacked = summary.width() + 2 + hint.width() > usize::from(inner.width);
+    let [qline, vline, _, body, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Min(1),
+        Constraint::Length(if stacked { 2 } else { 1 }),
     ])
     .areas(inner);
 
@@ -624,17 +638,14 @@ fn draw_finder(f: &mut Frame, fd: &mut Finder, area: Rect) {
     let shift = end.saturating_sub(vline.width as usize) as u16;
     f.render_widget(Paragraph::new(Line::from(spans)).scroll((0, shift)), vline);
 
-    let summary = if fd.index.is_none() {
-        tf("finder.indexing", &[("module", &fd.version_name())])
-    } else if fd.query.trim().is_empty() {
-        t("finder.start")
-    } else if fd.hits.is_empty() {
-        tf("finder.none", &[("text", &fd.query)])
+    let dim = Style::new().fg(pal.dim);
+    let [left, right] = if stacked {
+        Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(footer)
     } else {
-        tf("finder.count", &[("n", &fd.hits.len())])
+        Layout::horizontal([Constraint::Min(0), Constraint::Length(hint.width() as u16)]).areas(footer)
     };
-    let status_text = format!("{}  ·  {}", summary, t(if fd.normal { "finder.hint_normal" } else { "finder.hint" }));
-    f.render_widget(Paragraph::new(Line::styled(status_text, Style::new().fg(pal.dim))), status);
+    f.render_widget(Paragraph::new(Line::styled(summary, dim)), left);
+    f.render_widget(Paragraph::new(Line::styled(hint, dim)).right_aligned(), right);
 
     // La vista previa al lado si hay ancho; si no, debajo.
     let (list, preview) = if body.width >= 100 {
@@ -642,7 +653,11 @@ fn draw_finder(f: &mut Frame, fd: &mut Finder, area: Rect) {
             Layout::horizontal([Constraint::Percentage(55), Constraint::Length(1), Constraint::Min(20)]).areas(body);
         (l, p)
     } else {
-        let [l, p] = Layout::vertical([Constraint::Percentage(55), Constraint::Min(0)]).areas(body);
+        // Una línea separa los resultados de la vista previa.
+        let [l, rule, p] =
+            Layout::vertical([Constraint::Percentage(55), Constraint::Length(1), Constraint::Min(0)]).areas(body);
+        let line = "─".repeat(rule.width as usize);
+        f.render_widget(Paragraph::new(Line::styled(line, Style::new().fg(pal.dim))), rule);
         (l, p)
     };
     let h = list.height as usize;
