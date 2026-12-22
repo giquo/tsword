@@ -1,5 +1,16 @@
 # tSword
 
+```
+    _  (O)
+    \ \//
+     \ \
+    /// \
+   /// \_\
+  ///
+ ///
+|_/  t S w o r d
+```
+
 Una Biblia para la terminal, escrita en Rust.
 
 - **Comando:** `tsword`
