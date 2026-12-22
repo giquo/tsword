@@ -149,6 +149,8 @@ pub struct App {
     /// pantallas estrechas pasa abajo).
     pub dict_pos: DictPos,
     pub dict_at: DictPos,
+    /// El diccionario Strong elegido (ver `state::Saved::dictionary`).
+    dictionary: Option<String>,
     /// Modo visual: versículo donde empezó la selección (mismo capítulo).
     pub visual: Option<Pos>,
     count: Option<u32>,
@@ -250,6 +252,7 @@ impl App {
             update_rx: None,
             dict_pos: saved.dict_pos,
             dict_at: saved.dict_pos,
+            dictionary: saved.dictionary.clone(),
             visual: None,
             count: None,
             pending: None,
@@ -365,6 +368,7 @@ impl App {
             update_latest: self.update_latest.clone(),
             update_told: self.update_told.clone(),
             dict_pos: self.dict_pos,
+            dictionary: self.dictionary.clone(),
             theme: Some(theme::current().key.to_string()),
             strong: strong.map(|v| v.numbers.clone()).unwrap_or_default(),
             strong_word: strong.and_then(|v| v.word.clone()),
@@ -741,12 +745,7 @@ impl App {
         }
         for number in numbers {
             let prefix = number.chars().next().unwrap_or('H');
-            let mut mine: Vec<&Conf> = dicts.iter().filter(|c| c.defines(prefix)).collect();
-            // Si hay definiciones en el idioma de la interfaz, solo esas.
-            let ui = i18n::lang().code();
-            if mine.iter().any(|c| c.lang().starts_with(ui)) {
-                mine.retain(|c| c.lang().starts_with(ui));
-            }
+            let mine = pick_dictionaries(&dicts, prefix, self.dictionary.as_deref(), i18n::lang().code());
             if mine.is_empty() {
                 missing_dict = Some(if prefix == 'H' { "StrongsHebrew" } else { "StrongsGreek" });
                 continue;
@@ -1343,17 +1342,20 @@ impl App {
             }
             None => {
                 let (cmd, arg) = line.split_once(' ').unwrap_or((line, ""));
-                let items = completions(cmd, arg.trim(), &self.module_names());
+                let options = if is_dict_command(cmd) { dictionary_options() } else { self.module_names() };
+                let items = completions(cmd, arg.trim(), &options);
                 if items.is_empty() {
                     return;
                 }
                 let selected = if forward { 0 } else { items.len() - 1 };
-                let bibles = installed_bibles();
+                let installed = repo::installed();
                 let labels = items
                     .iter()
-                    .map(|i| match bibles.iter().find(|c| c.name == *i) {
-                        Some(c) => version_label(c),
-                        None => i.clone(),
+                    .map(|i| match installed.iter().find(|c| c.name == *i) {
+                        _ if is_dict_command(cmd) && i == "auto" => format!("auto · {}", t("dic.auto")),
+                        Some(c) if is_dict_command(cmd) => format!("{i} ({})", c.lang()),
+                        Some(c) if c.kind() == Kind::Bible => version_label(c),
+                        _ => i.clone(),
                     })
                     .collect();
                 self.completion = Some(Completion { cmd: cmd.to_string(), items, labels, selected });
@@ -1415,6 +1417,7 @@ impl App {
                     self.show_strong(&nums, None);
                 }
             }
+            c if is_dict_command(c) => self.set_dictionary(arg),
             "pkg" | "packages" | "paquetes" => self.open_packages(),
             "help" | "h" | "ayuda" => self.open_help(),
             "about" | "acerca" => self.overlay = Overlay::About,
@@ -1438,6 +1441,43 @@ impl App {
                 None => self.message = Some((tf("cmd.unknown_option", &[("option", &arg)]), true)),
             },
             _ => self.goto_reference(line),
+        }
+    }
+
+    /// `:dic NOMBRE|todos|auto`: de qué diccionarios sale el panel Strong.
+    fn set_dictionary(&mut self, arg: &str) {
+        let current = || match self.dictionary.as_deref() {
+            None => "auto".to_string(),
+            Some(ALL_DICTIONARIES) => t("dic.all"),
+            Some(name) => name.to_string(),
+        };
+        if arg.is_empty() {
+            self.message = Some((tf("dic.current", &[("name", &current())]), false));
+            return;
+        }
+        self.dictionary = match arg {
+            "auto" => None,
+            "todos" | "all" => Some(ALL_DICTIONARIES.to_string()),
+            _ => {
+                let found = repo::installed()
+                    .into_iter()
+                    .find(|c| c.name.eq_ignore_ascii_case(arg) && (c.defines('H') || c.defines('G')));
+                let Some(conf) = found else {
+                    self.message = Some((tf("dic.unknown", &[("name", &arg)]), true));
+                    return;
+                };
+                Some(conf.name)
+            }
+        };
+        let name = match self.dictionary.as_deref() {
+            None => "auto".to_string(),
+            Some(ALL_DICTIONARIES) => t("dic.all"),
+            Some(name) => name.to_string(),
+        };
+        self.message = Some((tf("dic.current", &[("name", &name)]), false));
+        if let Some(view) = &self.strong {
+            let (numbers, word) = (view.numbers.clone(), view.word.clone());
+            self.show_strong(&numbers, word.as_deref());
         }
     }
 
@@ -2319,6 +2359,37 @@ fn version_label(c: &Conf) -> String {
 }
 
 /// Las opciones de `:cmd` que empiezan por `arg`.
+const ALL_DICTIONARIES: &str = "*";
+
+fn is_dict_command(cmd: &str) -> bool {
+    matches!(cmd, "dic" | "dict" | "diccionario")
+}
+
+/// Lo que ofrece `:dic` al pulsar `Tab`.
+fn dictionary_options() -> Vec<String> {
+    let all = if i18n::lang().code() == "es" { "todos" } else { "all" };
+    let mut out = vec!["auto".to_string(), all.to_string()];
+    out.extend(repo::installed().into_iter().filter(|c| c.defines('H') || c.defines('G')).map(|c| c.name));
+    out
+}
+
+/// Los diccionarios que definen un número `H` o `G` según lo elegido. Sin
+/// elección (o si el elegido no trae ese idioma), los del idioma de la
+/// interfaz, y si no hay, todos.
+fn pick_dictionaries<'a>(dicts: &'a [Conf], prefix: char, chosen: Option<&str>, ui: &str) -> Vec<&'a Conf> {
+    let mut mine: Vec<&Conf> = dicts.iter().filter(|c| c.defines(prefix)).collect();
+    if chosen == Some(ALL_DICTIONARIES) {
+        return mine;
+    }
+    if let Some(one) = mine.iter().find(|c| Some(c.name.as_str()) == chosen) {
+        return vec![one];
+    }
+    if mine.iter().any(|c| c.lang().starts_with(ui)) {
+        mine.retain(|c| c.lang().starts_with(ui));
+    }
+    mine
+}
+
 fn completions(cmd: &str, arg: &str, modules: &[String]) -> Vec<String> {
     let arg = norm(arg);
     match cmd {
@@ -2327,7 +2398,7 @@ fn completions(cmd: &str, arg: &str, modules: &[String]) -> Vec<String> {
             .filter(|o| o.starts_with(&arg))
             .map(|o| o.to_string())
             .collect(),
-        "v" | "version" | "e" | "vs" | "vsplit" | "split" | "sp" => {
+        "v" | "version" | "e" | "vs" | "vsplit" | "split" | "sp" | "dic" | "dict" | "diccionario" => {
             modules.iter().filter(|m| norm(m).starts_with(&arg)).cloned().collect()
         }
         "theme" | "tema" | "colorscheme" | "colo" => theme::THEMES
@@ -2351,6 +2422,26 @@ fn reflow(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dictionaries_follow_the_choice_or_the_language() {
+        let dict = |name: &str, lang: &str, features: &str| {
+            Conf::parse(&format!("[{name}]\nLang={lang}\n{features}")).unwrap()
+        };
+        let dicts = [
+            dict("Strong-ES", "es", "Feature=HebrewDef\nFeature=GreekDef\n"),
+            dict("StrongsGreek", "en", "Feature=GreekDef\n"),
+        ];
+        let names = |prefix, chosen, ui| -> Vec<String> {
+            pick_dictionaries(&dicts, prefix, chosen, ui).iter().map(|c| c.name.clone()).collect()
+        };
+        assert_eq!(names('G', None, "es"), ["Strong-ES"]);
+        assert_eq!(names('G', Some("*"), "es"), ["Strong-ES", "StrongsGreek"]);
+        assert_eq!(names('G', Some("StrongsGreek"), "es"), ["StrongsGreek"]);
+        // El elegido no trae hebreo: se vuelve a la elección automática.
+        assert_eq!(names('H', Some("StrongsGreek"), "es"), ["Strong-ES"]);
+        assert_eq!(names('G', None, "en"), ["StrongsGreek"]);
+    }
 
     #[test]
     fn completions_filter_versions_and_themes() {

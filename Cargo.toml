@@ -1,6 +1,6 @@
 [package]
 name = "tsword"
-version = "0.0.6"
+version = "0.0.7"
 edition = "2024"
 description = "Una Biblia para la terminal, con traducciones libres y números Strong"
 license = "GPL-3.0-or-later"

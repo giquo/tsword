@@ -59,6 +59,9 @@ pub struct Saved {
     /// Diccionario fijo en pantallas anchas.
     pub dict: bool,
     pub dict_pos: DictPos,
+    /// Diccionario Strong elegido con `:dic`: un módulo o `*` (todos); sin
+    /// él, los del idioma de la interfaz.
+    pub dictionary: Option<String>,
     /// Consultar si hay versiones nuevas; cuándo se hizo, qué se encontró y
     /// de cuál ya se avisó.
     pub check_updates: bool,
@@ -107,6 +110,7 @@ pub fn parse(text: &str) -> Saved {
             "update.told" => s.update_told = Some(v),
             "dict.pos" => s.dict_pos = DictPos::parse(&v).unwrap_or_default(),
             "theme" => s.theme = Some(v),
+            "dict.module" => s.dictionary = Some(v),
             "strong" => s.strong = list(&v),
             "strong.word" => s.strong_word = Some(v),
             "strong.scroll" => s.strong_scroll = v.parse().unwrap_or(0),
@@ -169,6 +173,9 @@ pub fn encode(s: &Saved) -> String {
         put("update.told", v);
     }
     put("dict.pos", &s.dict_pos.key());
+    if let Some(d) = &s.dictionary {
+        put("dict.module", d);
+    }
     if let Some(t) = &s.theme {
         put("theme", t);
     }
@@ -227,6 +234,7 @@ mod tests {
             update_latest: Some("0.0.9".into()),
             update_told: Some("0.0.9".into()),
             dict_pos: DictPos::Left,
+            dictionary: Some("Strong-ES".into()),
             theme: Some("bosque".into()),
             strong: vec!["G26".into(), "G25".into()],
             strong_word: Some("amor".into()),
