@@ -7,6 +7,7 @@ pub mod cipher;
 pub mod conf;
 pub mod lexicon;
 pub mod markup;
+pub mod mybible;
 pub mod text;
 pub mod versification;
 mod versification_data;

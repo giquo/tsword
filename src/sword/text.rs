@@ -34,6 +34,8 @@ impl From<io::Error> for Error {
 enum Layout {
     Compressed { wide: bool },
     Raw { wide: bool },
+    /// Todo leído de la base de datos al abrir.
+    MyBible(HashMap<(u8, u64), String>),
 }
 
 pub struct TextModule {
@@ -97,6 +99,7 @@ impl TextModule {
             "ztext4" | "zcom4" => Layout::Compressed { wide: true },
             "rawtext" | "rawcom" => Layout::Raw { wide: false },
             "rawtext4" | "rawcom4" => Layout::Raw { wide: true },
+            "mybible" => Layout::MyBible(super::mybible::verses(library, conf)?),
             other => return Err(Error::Unsupported(format!("ModDrv={other}"))),
         };
         if matches!(layout, Layout::Compressed { .. }) && !conf.compress().eq_ignore_ascii_case("ZIP") {
@@ -138,6 +141,7 @@ impl TextModule {
     /// `None` si el módulo no la trae.
     pub fn entry(&self, testament: u8, index: u64) -> Result<Option<String>, Error> {
         let bytes = match self.layout {
+            Layout::MyBible(ref verses) => return Ok(verses.get(&(testament, index)).cloned()),
             Layout::Compressed { wide } => self.compressed_entry(testament, index, wide)?,
             Layout::Raw { wide } => {
                 let size = if wide { 8 } else { 6 };

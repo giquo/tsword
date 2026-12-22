@@ -31,6 +31,7 @@ pub enum Markup {
     Thml,
     Tei,
     Plain,
+    MyBible,
 }
 
 #[derive(Clone, Debug)]
@@ -118,7 +119,8 @@ impl Conf {
         match self.driver().to_ascii_lowercase().as_str() {
             "ztext" | "ztext4" | "rawtext" | "rawtext4" => Kind::Bible,
             "zcom" | "zcom4" | "rawcom" | "rawcom4" | "rawfiles" | "hrefcom" => Kind::Commentary,
-            "zld" | "rawld" | "rawld4" => Kind::Dictionary,
+            "mybible" => Kind::Bible,
+            "zld" | "rawld" | "rawld4" | "mybibledict" => Kind::Dictionary,
             "rawgenbook" => Kind::Book,
             _ => Kind::Other,
         }
@@ -148,6 +150,13 @@ impl Conf {
         })
     }
 
+    /// Si es un diccionario Strong con los números `H` o `G` (uno de
+    /// MyBible trae los dos).
+    pub fn defines(&self, prefix: char) -> bool {
+        let feature = if prefix == 'H' { "HebrewDef" } else { "GreekDef" };
+        self.get_all("Feature").any(|f| f == feature)
+    }
+
     pub fn has_morph(&self) -> bool {
         self.get_all("GlobalOptionFilter")
             .any(|f| f.to_ascii_lowercase().ends_with("morph"))
@@ -175,6 +184,7 @@ impl Conf {
             "gbf" => Markup::Gbf,
             "thml" => Markup::Thml,
             "tei" => Markup::Tei,
+            "mybible" => Markup::MyBible,
             _ => Markup::Plain,
         }
     }

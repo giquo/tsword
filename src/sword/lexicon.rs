@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use super::cipher::Sapphire;
 use super::conf::Conf;
+use super::mybible::Dictionary;
 use super::text::{cipher_for, decompress, Error};
 
 pub struct Lexicon {
@@ -26,6 +27,7 @@ pub struct Lexicon {
     cipher: Option<Sapphire>,
     idx: Vec<u8>,
     dat: Vec<u8>,
+    mybible: Option<Dictionary>,
 }
 
 fn u32le(b: &[u8]) -> u32 {
@@ -34,6 +36,19 @@ fn u32le(b: &[u8]) -> u32 {
 
 impl Lexicon {
     pub fn open(library: &Path, conf: &Conf) -> Result<Lexicon, Error> {
+        if conf.driver().eq_ignore_ascii_case("MyBibleDict") {
+            return Ok(Lexicon {
+                prefix: PathBuf::new(),
+                compressed: false,
+                idx_size: 8,
+                compress: String::new(),
+                latin1: false,
+                cipher: None,
+                idx: Vec::new(),
+                dat: Vec::new(),
+                mybible: Some(Dictionary::open(library, conf)?),
+            });
+        }
         let cipher = cipher_for(conf)?;
         let (compressed, idx_size) = match conf.driver().to_ascii_lowercase().as_str() {
             "zld" => (true, 8),
@@ -59,6 +74,7 @@ impl Lexicon {
             compress: conf.compress().to_string(),
             latin1: !conf.is_utf8(),
             cipher,
+            mybible: None,
         })
     }
 
@@ -147,6 +163,9 @@ impl Lexicon {
 
     /// Entrada de `key`, siguiendo los `@LINK`.
     pub fn lookup(&self, key: &str) -> Result<Option<(String, String)>, Error> {
+        if let Some(dict) = &self.mybible {
+            return dict.lookup(key);
+        }
         let mut key = key.to_string();
         for _ in 0..8 {
             let Some(i) = self.find(&key) else { return Ok(None) };

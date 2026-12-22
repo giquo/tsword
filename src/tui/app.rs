@@ -713,7 +713,7 @@ impl App {
     }
 
     pub fn show_strong(&mut self, numbers: &[String], word: Option<&str>) {
-        let dicts: Vec<Conf> = repo::installed().into_iter().filter(|c| c.strong_dict().is_some()).collect();
+        let dicts: Vec<Conf> = repo::installed().into_iter().filter(|c| c.defines('H') || c.defines('G')).collect();
         let mut body = String::new();
         let mut missing_dict = None;
         // Primero, cómo se tradujo en una Biblia en el idioma de la interfaz.
@@ -741,7 +741,12 @@ impl App {
         }
         for number in numbers {
             let prefix = number.chars().next().unwrap_or('H');
-            let mine: Vec<&Conf> = dicts.iter().filter(|c| c.strong_dict() == Some(prefix)).collect();
+            let mut mine: Vec<&Conf> = dicts.iter().filter(|c| c.defines(prefix)).collect();
+            // Si hay definiciones en el idioma de la interfaz, solo esas.
+            let ui = i18n::lang().code();
+            if mine.iter().any(|c| c.lang().starts_with(ui)) {
+                mine.retain(|c| c.lang().starts_with(ui));
+            }
             if mine.is_empty() {
                 missing_dict = Some(if prefix == 'H' { "StrongsHebrew" } else { "StrongsGreek" });
                 continue;
@@ -782,15 +787,15 @@ impl App {
     }
 
     /// La Biblia de la que salen las traducciones: con Strong y en el idioma
-    /// de la interfaz, prefiriendo la Reina-Valera 1909 y luego la del panel.
+    /// de la interfaz, prefiriendo la del panel y luego la Reina-Valera 1909.
     fn strong_source(&self) -> Option<String> {
         let ui = i18n::lang().code();
         let mine: Vec<Conf> =
             installed_bibles().into_iter().filter(|c| c.has_strongs() && c.lang().starts_with(ui)).collect();
         let focused = self.main().map(|b| b.name());
         mine.iter()
-            .find(|c| c.name.contains("1909"))
-            .or_else(|| mine.iter().find(|c| Some(c.name.as_str()) == focused))
+            .find(|c| Some(c.name.as_str()) == focused)
+            .or_else(|| mine.iter().find(|c| c.name.contains("1909")))
             .or_else(|| mine.first())
             .map(|c| c.name.clone())
     }

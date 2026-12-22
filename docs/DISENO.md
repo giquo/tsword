@@ -172,7 +172,8 @@ Textos en `locales/es.ftl` y `locales/en.ftl` (`clave = texto`, con `{marcadores
 
 ## Pendientes / ideas
 
-- Diccionario Strong **en español**: SWORD no tiene uno libre. Opciones: buscar uno de dominio público, o generar uno desde los léxicos libres de STEPBible (CC BY) con glosas traducidas.
+- Diccionario Strong **en español** libre: SWORD no tiene uno (hoy se puede importar el de MyBible). Opciones: buscar uno de dominio público, o generar uno desde los léxicos libres de STEPBible (CC BY) con glosas traducidas.
+- MyBible: comentarios, referencias cruzadas y subtítulos.
 - Búsqueda de texto completo (índice local).
 - Archivo de configuración (`~/.config/tsword/config.toml`).
 - Exportar pasajes (texto / Markdown).

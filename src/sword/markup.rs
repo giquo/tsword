@@ -146,6 +146,41 @@ impl Builder {
         }
     }
 
+    /// En MyBible el número sigue a todas las palabras que lo traducen
+    /// (`de tal manera<S>3779</S>`): se le asigna el texto aún sin número,
+    /// sin la puntuación inicial.
+    fn attach_to_phrase(&mut self, strong: String) {
+        let Some(last) = self.spans.last_mut() else { return };
+        if last.strongs.is_empty()
+            && let Some(start) = last.text.find(|c: char| c.is_alphanumeric())
+        {
+            let phrase = last.text.split_off(start);
+            let style = last.style;
+            let tail = phrase.trim_end().len();
+            if last.text.is_empty() {
+                self.spans.pop();
+            }
+            self.spans.push(Span { text: phrase[..tail].to_string(), style, strongs: vec![strong] });
+            if tail < phrase.len() {
+                self.spans.push(Span { text: phrase[tail..].to_string(), style, strongs: vec![] });
+            }
+            return;
+        }
+        // Sin palabras nuevas: el número es de las anteriores.
+        if let Some(tagged) = self.spans.iter_mut().rev().find(|s| !s.strongs.is_empty()) {
+            tagged.strongs.push(strong);
+        }
+    }
+
+    /// Deja `n` saltos de línea al final, si ya hay texto.
+    fn new_line(&mut self, n: usize) {
+        let Some(last) = self.spans.last() else { return };
+        let have = last.text.chars().rev().take_while(|&c| c == '\n').count();
+        for _ in have..n {
+            self.push("\n", Style::Normal, vec![]);
+        }
+    }
+
     fn finish(mut self) -> Vec<Span> {
         // Espacios repetidos y saltos de línea del marcado.
         for s in &mut self.spans {
@@ -201,6 +236,7 @@ fn tag_name(tag: &str) -> (&str, bool, bool) {
 pub fn render(raw: &str, markup: Markup) -> Vec<Span> {
     match markup {
         Markup::Gbf => render_gbf(raw),
+        Markup::MyBible => render_mybible(raw),
         _ => render_xml(raw, markup),
     }
 }
@@ -335,6 +371,62 @@ fn render_gbf(raw: &str) -> Vec<Span> {
                     b.attach_to_previous(s);
                 }
             }
+            _ => {}
+        }
+    }
+    b.finish()
+}
+
+/// Biblias y diccionarios de MyBible (etiquetas al estilo HTML).
+fn render_mybible(raw: &str) -> Vec<Span> {
+    let mut b = Builder { spans: vec![] };
+    let (mut skip, mut jesus, mut added, mut heading, mut number) = (0usize, 0usize, 0usize, 0usize, false);
+    for (tok, is_tag) in tokens(raw) {
+        if !is_tag {
+            if number {
+                if let Some(s) = normalize_strong(tok, 'H') {
+                    b.attach_to_phrase(s);
+                }
+            } else if skip == 0 {
+                let style = if heading > 0 {
+                    Style::Heading
+                } else if jesus > 0 {
+                    Style::Jesus
+                } else if added > 0 {
+                    Style::Added
+                } else {
+                    Style::Normal
+                };
+                // El espacio entre dos números no va antes de la puntuación.
+                if tok.starts_with([',', '.', ';', ':']) && b.spans.last().is_some_and(|s| s.text == " ") {
+                    b.spans.pop();
+                }
+                b.push(tok, style, vec![]);
+            }
+            continue;
+        }
+        let (name, closing, empty) = tag_name(tok);
+        let depth = |n: &mut usize| {
+            if closing {
+                *n = n.saturating_sub(1)
+            } else if !empty {
+                *n += 1
+            }
+        };
+        match name {
+            "S" => number = !closing,
+            "f" | "m" | "x" => depth(&mut skip),
+            "J" => depth(&mut jesus),
+            "i" | "n" => depth(&mut added),
+            "h" => {
+                depth(&mut heading);
+                if closing {
+                    b.push("\n", Style::Heading, vec![]);
+                }
+            }
+            // Versos, párrafos y saltos de línea.
+            "t" | "pb" | "br" | "li" if !closing && !b.spans.is_empty() => b.new_line(1),
+            "p" | "div" => b.new_line(2),
             _ => {}
         }
     }

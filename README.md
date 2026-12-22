@@ -42,9 +42,16 @@ tsword read SpaRV1909 -s "1 Jn 4:8"     # con números Strong
 tsword strong G26
 tsword list
 tsword remove SpaRV1909
+tsword import ~/Downloads/MyBible      # módulos de MyBible
 ```
 
 Para usar la interfaz en inglés: `--ui-lang en` o `TSWORD_LANG=en`.
+
+## Módulos de MyBible
+
+`tsword import` lee los `.SQLite3` de [MyBible](https://mybible.zone) que ya tengas (un archivo o una carpeta): Biblias, con sus títulos y números Strong, y diccionarios Strong, como el español. Comentarios, referencias cruzadas y subtítulos todavía no. Solo entran los libros y versículos de la numeración protestante.
+
+tsword no descarga ni descifra módulos, y no incluye ninguno: cada traducción conserva su licencia, así que no los redistribuyas.
 
 ## Instalar
 

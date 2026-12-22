@@ -17,6 +17,7 @@ use sword::books::{self, BookError, RefError};
 use sword::conf::{Conf, Kind};
 use sword::lexicon::{self, Lexicon};
 use sword::markup::{self, Style};
+use sword::mybible;
 use sword::text::{self, TextModule};
 use sword::versification;
 
@@ -76,6 +77,11 @@ fn cli() -> Command {
         )
         .subcommand(Command::new("list").about(t("cli.list")))
         .subcommand(
+            Command::new("import")
+                .about(t("cli.import"))
+                .arg(clap::Arg::new("path").required(true).value_parser(clap::value_parser!(std::path::PathBuf))),
+        )
+        .subcommand(
             Command::new("remove")
                 .about(t("cli.remove"))
                 .arg(Arg::new("module").required(true).num_args(1..)),
@@ -133,6 +139,7 @@ fn main() -> ExitCode {
         Some(("info", m)) => cmd_info(m),
         Some(("install", m)) => cmd_install(m),
         Some(("list", _)) => cmd_list(),
+        Some(("import", m)) => cmd_import(m),
         Some(("remove", m)) => cmd_remove(m),
         Some(("read", m)) => cmd_read(m),
         Some(("strong", m)) => cmd_strong(m),
@@ -368,6 +375,7 @@ fn cmd_info(m: &ArgMatches) -> Res {
         row("info.versification", conf.versification().to_string());
     }
     let strongs = match conf.strong_dict() {
+        Some(_) if conf.defines('H') && conf.defines('G') => yes_no(true),
         Some('H') => t("strong.dict_hebrew"),
         Some(_) => t("strong.dict_greek"),
         None => yes_no(conf.has_strongs()),
@@ -427,6 +435,27 @@ fn cmd_list() -> Res {
             c.description(ui_lang())
         );
     }
+    Ok(())
+}
+
+fn cmd_import(m: &ArgMatches) -> Res {
+    let path = m.get_one::<std::path::PathBuf>("path").unwrap();
+    let taken: Vec<String> =
+        repo::installed().into_iter().filter(|c| !c.driver().starts_with("MyBible")).map(|c| c.name).collect();
+    let done = mybible::import(path, &paths::data_dir(), &taken).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut imported = 0;
+    for outcome in &done {
+        match outcome {
+            mybible::Outcome::Bible(name) => println!("{}", tf("import.bible", &[("module", name)])),
+            mybible::Outcome::Dictionary(name) => println!("{}", tf("import.dictionary", &[("module", name)])),
+            mybible::Outcome::Skipped(file) => println!("{}", tf("import.skipped", &[("file", file)])),
+            mybible::Outcome::Failed(file, why) => {
+                eprintln!("{}", tf("import.failed", &[("file", file), ("error", why)]))
+            }
+        }
+        imported += matches!(outcome, mybible::Outcome::Bible(_) | mybible::Outcome::Dictionary(_)) as usize;
+    }
+    println!("{}", tf("import.done", &[("count", &imported)]));
     Ok(())
 }
 
@@ -526,7 +555,7 @@ fn cmd_strong(m: &ArgMatches) -> Res {
     };
     let dicts: Vec<Conf> = match m.get_one::<String>("dict") {
         Some(d) => vec![repo::find_installed(d).ok_or_else(|| tf("error.not_installed", &[("module", d)]))?],
-        None => repo::installed().into_iter().filter(|c| c.strong_dict() == Some(prefix)).collect(),
+        None => repo::installed().into_iter().filter(|c| c.defines(prefix)).collect(),
     };
     if dicts.is_empty() {
         let suggestion = if prefix == 'H' { "StrongsHebrew" } else { "StrongsGreek" };
