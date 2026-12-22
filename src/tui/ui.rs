@@ -69,6 +69,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     match &mut app.overlay {
         Overlay::Packages(p) => draw_packages(f, p, main),
         Overlay::Help(h) => draw_help(f, h, main),
+        Overlay::About => draw_about(f, main),
         Overlay::Finder(fd) => draw_finder(f, fd, main),
         Overlay::Picker(p) => draw_picker(f, p, app.selector_rects[p.kind as usize], main),
         Overlay::Themes(p) => draw_themes(f, p, app.show_strongs, main),
@@ -331,7 +332,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     let (mode, color) = match (&app.mode, &app.overlay) {
         (Mode::Command(_), _) => (t("mode.command"), Color::Blue),
         (_, Overlay::Packages(_)) => (t("mode.packages"), Color::Green),
-        (_, Overlay::Help(_)) => (t("mode.help"), Color::Cyan),
+        (_, Overlay::Help(_) | Overlay::About) => (t("mode.help"), Color::Cyan),
         (_, Overlay::Finder(_)) => (t("mode.finder"), Color::Magenta),
         (_, Overlay::Picker(_)) => (t("mode.select"), Color::Cyan),
         (_, Overlay::Themes(_)) => (t("mode.themes"), theme::current().accent),
@@ -727,6 +728,45 @@ fn finder_line(hit: &Hit, label_w: usize, avail: usize) -> Line<'static> {
         spans.push(Span::styled("…", Style::new().fg(theme::current().dim)));
     }
     Line::from(spans)
+}
+
+/// La espada de `:about`.
+const SWORD: &str = r"    _  (O)
+    \ \//
+     \ \
+    /// \
+   /// \_\
+  ///
+ ///
+|_/  t S w o r d";
+
+/// Cuadro de `:about`: el logo, la versión y la licencia.
+fn draw_about(f: &mut Frame, area: Rect) {
+    let pal = theme::current();
+    let dim = Style::new().fg(pal.dim);
+    let logo = Style::new().fg(pal.accent).add_modifier(Modifier::BOLD);
+    let text = [
+        format!("tsword {}", env!("CARGO_PKG_VERSION")),
+        t("about.text"),
+        tf("about.license", &[("license", &env!("CARGO_PKG_LICENSE"))]),
+    ];
+    // La espada entera va centrada como un bloque, sin descuadrar sus líneas.
+    let art_w = SWORD.lines().map(|l| l.width()).max().unwrap_or(0);
+    let text_w = text.iter().map(|l| l.width()).max().unwrap_or(0);
+    let width = (art_w.max(text_w) as u16 + 6).min(area.width);
+    let height = (SWORD.lines().count() + text.len() + 5) as u16;
+    let height = height.min(area.height);
+    let rect = Rect { x: area.x + (area.width - width) / 2, y: area.y + (area.height - height) / 2, width, height };
+    f.render_widget(Clear, rect);
+    let head = Span::styled(format!(" {} ", t("about.title")), logo);
+    let inner = panel(f, rect, rect, head, pal.overlay);
+    let pad = " ".repeat((inner.width as usize).saturating_sub(art_w) / 2);
+    let mut lines = vec![Line::raw("")];
+    lines.extend(SWORD.lines().map(|l| Line::styled(format!("{pad}{l}"), logo)));
+    lines.push(Line::raw(""));
+    lines.extend(text.into_iter().map(|l| Line::raw(l).centered()));
+    lines.push(Line::styled(t("about.close"), dim).centered());
+    f.render_widget(Paragraph::new(lines), inner);
 }
 
 fn draw_help(f: &mut Frame, h: &mut Help, area: Rect) {

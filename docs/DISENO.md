@@ -118,6 +118,7 @@ Paneles de lectura y diccionario Strong (`K` lo llena; en pantallas anchas está
 | en un selector | escribir filtra; `↑` `↓` o `Ctrl-p` `Ctrl-n` mueven (en la cuadrícula de capítulos, también `h` `j` `k` `l`), `Tab` / `Shift-Tab` pasa a otro selector, `Enter` elige (tras el libro, el capítulo), `Esc` cierra |
 | `Ctrl-w q` / `Ctrl-w o` | cerrar este panel / dejar solo este |
 | `:set dict=derecha` / `izquierda` / `abajo` | dónde va el diccionario (se recuerda; en pantallas estrechas va abajo) |
+| `:about` | logo, versión y licencia |
 | `?` / `F1` | ayuda por secciones: `/` busca, `h`/`l` pliegan y abren, `Enter` ejecuta la tecla |
 | `gv` / `gb` / `gc` | selector de versión / libro / capítulo del panel con foco |
 | `:v` + `Tab` | menú con las versiones instaladas (también en `:vs`, `:sp` y `:tema`) |

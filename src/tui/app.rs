@@ -50,6 +50,7 @@ pub enum Overlay {
     None,
     Packages(Box<Packages>),
     Help(Box<Help>),
+    About,
     Finder(Box<Finder>),
     Picker(Box<Picker>),
     Themes(Box<ThemePicker>),
@@ -1263,6 +1264,7 @@ impl App {
             }
             "pkg" | "packages" | "paquetes" => self.open_packages(),
             "help" | "h" | "ayuda" => self.open_help(),
+            "about" | "acerca" => self.overlay = Overlay::About,
             "theme" | "tema" | "colorscheme" | "colo" => {
                 if arg.is_empty() {
                     self.open_themes();
@@ -1547,6 +1549,10 @@ impl App {
             self.finder_key(key);
             return;
         }
+        if matches!(self.overlay, Overlay::About) {
+            self.overlay = Overlay::None;
+            return;
+        }
         if matches!(self.overlay, Overlay::Help(_)) {
             self.help_key(key);
             return;
@@ -1622,7 +1628,7 @@ impl App {
                 }
                 return;
             }
-            Overlay::Help(_) | Overlay::Finder(_) | Overlay::Picker(_) | Overlay::None => {}
+            Overlay::About | Overlay::Help(_) | Overlay::Finder(_) | Overlay::Picker(_) | Overlay::None => {}
         }
 
         self.normal(key);
