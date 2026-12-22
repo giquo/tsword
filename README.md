@@ -34,6 +34,18 @@ tsword remove SpaRV1909
 
 Para usar la interfaz en inglés: `--ui-lang en` o `TSWORD_LANG=en`.
 
+## Instalar
+
+Linux (x86_64) y Termux en Android (aarch64 y armv7), sin Rust ni compilar:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/giquo/tsword/main/get.sh | sh
+```
+
+Para quitarlo: el mismo comando con `| sh -s -- --uninstall`. Las Biblias, los ajustes y los resaltados no se tocan.
+
+Para publicar una versión: súbela en `Cargo.toml`, haz commit y empuja el tag `vX.Y.Z`; GitHub Actions compila los binarios y crea el release.
+
 ## Compilar
 
 ```sh

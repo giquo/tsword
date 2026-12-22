@@ -1,0 +1,110 @@
+# Binaries built from a version tag (v0.0.4 and so on): Linux x86_64 and
+# Termux (Android) aarch64 and armv7, attached to a GitHub release together
+# with their checksums. get.sh installs them.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  # Test run from the Actions tab: builds the binaries, releases nothing.
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-22.04 # an old glibc: the binary runs on newer systems too
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: linux-x86_64
+            target: x86_64-unknown-linux-gnu
+          - name: android-aarch64
+            target: aarch64-linux-android
+            clang: aarch64-linux-android24-clang
+          # 32-bit phones and tablets, and 64-bit ones with a 32-bit Android.
+          - name: android-armv7
+            target: armv7-linux-androideabi
+            clang: armv7a-linux-androideabi24-clang
+    env:
+      CARGO_TERM_COLOR: always
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the tag matches Cargo.toml
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [[ $GITHUB_REF_TYPE == tag && "v$version" != "$GITHUB_REF_NAME" ]]; then
+            echo "Tag $GITHUB_REF_NAME doesn't match Cargo.toml version $version" >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      # The runner comes with the Android NDK. Its clang links the binary and
+      # compiles the C inside it (ring).
+      - name: Set up the NDK toolchain
+        if: matrix.clang
+        run: |
+          bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          clang="$bin/${{ matrix.clang }}"
+          # The variables' names have the target in them, with _ for -.
+          name=${TARGET//-/_}
+          echo "CARGO_TARGET_${name^^}_LINKER=$clang" >> "$GITHUB_ENV"
+          echo "CC_$name=$clang" >> "$GITHUB_ENV"
+          echo "AR_$name=$bin/llvm-ar" >> "$GITHUB_ENV"
+
+      - name: Test
+        if: matrix.name == 'linux-x86_64'
+        run: cargo test --release --locked --target "$TARGET"
+
+      - name: Build
+        run: cargo build --release --locked --target "$TARGET"
+
+      - name: Make the archive
+        run: |
+          name="tsword-$VERSION-${{ matrix.name }}"
+          mkdir "$name" dist
+          cp "target/$TARGET/release/tsword" README.md LICENSE "$name/"
+          tar czf "dist/$name.tar.gz" "$name"
+          file "target/$TARGET/release/tsword"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: GitHub release
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # get.sh checks what it downloads against these.
+          (cd dist && sha256sum -- * > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "tsword ${GITHUB_REF_NAME#v}" --generate-notes
