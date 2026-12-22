@@ -20,15 +20,26 @@ use crate::i18n::{t, tf};
 use crate::sword::books;
 
 const SCROLLOFF: usize = 2;
+/// Alto de ventana desde el que se ve el título del programa.
+const TITLE_FROM: u16 = 16;
 /// Ancho desde el que el diccionario está siempre a la vista.
 const WIDE: u16 = 110;
 /// Ancho desde el que el diccionario cabe al lado.
 const MEDIUM: u16 = 72;
 
 pub fn draw(f: &mut Frame, app: &mut App) {
-    let [main, status, cmdline] =
-        Layout::vertical([Constraint::Min(3), Constraint::Length(1), Constraint::Length(1)]).areas(f.area());
+    // Arriba, el título; en ventanas muy bajas se deja el sitio al texto.
+    let title_h = if f.area().height >= TITLE_FROM { 2 } else { 0 };
+    let [header, main, status, cmdline] = Layout::vertical([
+        Constraint::Length(title_h),
+        Constraint::Min(3),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .areas(f.area());
     f.render_widget(Block::new().style(Style::new().bg(theme::current().base).fg(theme::current().fg)), f.area());
+
+    draw_header(f, header);
 
     // Los paneles de lectura y el diccionario, que va donde diga
     // `:set dict=…`. A los lados, en pantallas anchas está siempre (salvo que
@@ -62,7 +73,13 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
     draw_status(f, app, status);
     draw_cmdline(f, app, cmdline);
-    if let Some(menu) = app.highlight_menu() {
+    // Con un diálogo abierto, lo de detrás se apaga. Los desplegables de los
+    // selectores no cuentan: se usan mirando el panel.
+    let menu = app.highlight_menu();
+    if menu.is_some() || !matches!(app.overlay, Overlay::None | Overlay::Picker(_)) {
+        dim(f, main);
+    }
+    if let Some(menu) = menu {
         draw_highlight_menu(f, menu, reader);
     }
 
@@ -76,6 +93,47 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         Overlay::None => {}
     }
     draw_completion(f, app, main);
+}
+
+/// El título: dos líneas sobre negro, con el nombre y la versión en la
+/// primera.
+fn draw_header(f: &mut Frame, area: Rect) {
+    if area.height == 0 {
+        return;
+    }
+    let name = Line::from(vec![
+        Span::styled("tSword", Style::new().fg(theme::current().accent).add_modifier(Modifier::BOLD)),
+        Span::styled(concat!("  ", env!("CARGO_PKG_VERSION")), Style::new().fg(theme::current().dim)),
+    ]);
+    let p = Paragraph::new(vec![name]).centered().style(Style::new().bg(Color::Rgb(0, 0, 0)));
+    f.render_widget(p, area);
+}
+
+/// Cuánto brillo le queda a lo que está detrás de un diálogo (de 100).
+const BACKDROP: u16 = 45;
+
+/// Oscurece lo ya dibujado en `area`. Los colores RGB se mezclan con negro;
+/// los de la paleta de la terminal no se pueden mezclar y van en tenue.
+fn dim(f: &mut Frame, area: Rect) {
+    let shade = |c: Color| match c {
+        Color::Rgb(r, g, b) => {
+            let s = |v: u8| (u16::from(v) * BACKDROP / 100) as u8;
+            Color::Rgb(s(r), s(g), s(b))
+        }
+        other => other,
+    };
+    let buf = f.buffer_mut();
+    let area = area.intersection(buf.area);
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            let cell = &mut buf[(x, y)];
+            if !matches!(cell.fg, Color::Rgb(..)) {
+                cell.modifier.insert(Modifier::DIM);
+            }
+            cell.fg = shade(cell.fg);
+            cell.bg = shade(cell.bg);
+        }
+    }
 }
 
 /// Título de un panel: amarillo con el foco, gris sin él.
