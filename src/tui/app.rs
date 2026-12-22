@@ -25,6 +25,7 @@ use crate::sword::conf::{Conf, Kind, Markup};
 use crate::sword::lexicon::{self, Lexicon};
 use crate::sword::markup;
 use crate::sword::text::Error as TextError;
+use crate::update;
 
 pub struct Pane {
     pub bible: Bible,
@@ -138,6 +139,12 @@ pub struct App {
     /// Panel del diccionario en pantallas anchas aunque no haya entrada
     /// abierta (`gd`, `:set nodict`). Con una entrada abierta se ve igual.
     pub show_dict: bool,
+    /// Versiones nuevas (ver `crate::update`).
+    check_updates: bool,
+    update_checked: Option<u64>,
+    update_latest: Option<String>,
+    update_told: Option<String>,
+    update_rx: Option<mpsc::Receiver<Result<String, String>>>,
     /// Dónde se pidió el diccionario y dónde quedó en el último dibujo (en
     /// pantallas estrechas pasa abajo).
     pub dict_pos: DictPos,
@@ -236,6 +243,11 @@ impl App {
             completion: None,
             show_strongs: saved.strongs,
             show_dict: saved.dict,
+            check_updates: saved.check_updates,
+            update_checked: saved.update_checked,
+            update_latest: saved.update_latest.clone(),
+            update_told: saved.update_told.clone(),
+            update_rx: None,
             dict_pos: saved.dict_pos,
             dict_at: saved.dict_pos,
             visual: None,
@@ -348,6 +360,10 @@ impl App {
             word: self.panes.get(self.focus).and_then(|p| p.word),
             strongs: self.show_strongs,
             dict: self.show_dict,
+            check_updates: self.check_updates,
+            update_checked: self.update_checked,
+            update_latest: self.update_latest.clone(),
+            update_told: self.update_told.clone(),
             dict_pos: self.dict_pos,
             theme: Some(theme::current().key.to_string()),
             strong: strong.map(|v| v.numbers.clone()).unwrap_or_default(),
@@ -967,6 +983,49 @@ impl App {
         self.last_search = Some((query, true));
     }
 
+    // ── Versiones nuevas ──────────────────────────────────────────────
+
+    /// Al arrancar: pregunta a GitHub si toca.
+    pub fn start_update_check(&mut self) {
+        if self.check_updates && self.update_rx.is_none() && update::due(self.update_checked, update::now()) {
+            self.update_rx = Some(update::spawn());
+        }
+    }
+
+    fn poll_update(&mut self) {
+        if let Some(rx) = &self.update_rx {
+            match rx.try_recv() {
+                Ok(Ok(latest)) => {
+                    self.update_checked = Some(update::now());
+                    self.update_latest = Some(latest);
+                    self.update_rx = None;
+                }
+                // Sin conexión no se dice nada; el próximo arranque pregunta.
+                Ok(Err(_)) | Err(mpsc::TryRecvError::Disconnected) => self.update_rx = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        // Se avisa una vez por versión, sin tapar otro mensaje.
+        if self.message.is_none()
+            && let Some(latest) = self.newer_version().map(str::to_string)
+            && self.update_told.as_ref() != Some(&latest)
+        {
+            self.message = Some((tf("update.notice", &[("version", &latest)]), false));
+            self.update_told = Some(latest);
+        }
+    }
+
+    /// La versión posterior a esta que se sabe que hay.
+    pub fn newer_version(&self) -> Option<&str> {
+        self.update_latest.as_deref().filter(|v| update::newer(v, update::CURRENT))
+    }
+
+    fn set_update_check(&mut self, on: bool) {
+        self.check_updates = on;
+        self.message = Some((t(if on { "update.check_on" } else { "update.check_off" }), false));
+        self.start_update_check();
+    }
+
     // ── Ayuda (`?`, `F1`) ─────────────────────────────────────────────
 
     fn open_help(&mut self) {
@@ -1237,6 +1296,8 @@ impl App {
                 "nostrongs" | "nostrong" => self.show_strongs = false,
                 "strongs!" | "invstrongs" => self.show_strongs = !self.show_strongs,
                 "dict" => self.set_dict(true),
+                "checkupdates" => self.set_update_check(true),
+                "nocheckupdates" => self.set_update_check(false),
                 "nodict" => self.set_dict(false),
                 "dict!" | "invdict" => self.toggle_dict(),
                 "sync" | "scrollbind" | "scb" => self.set_sync(Some(true)),
@@ -1460,6 +1521,7 @@ impl App {
     /// Revisa trabajos en segundo plano (descargas).
     pub fn tick(&mut self) {
         self.poll_index();
+        self.poll_update();
         // También si se cerró el gestor mientras descargaba.
         let pkgs = match &mut self.overlay {
             Overlay::Packages(p) => Some(p),

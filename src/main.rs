@@ -5,6 +5,7 @@ mod paths;
 mod repo;
 mod sword;
 mod tui;
+mod update;
 
 use std::io::IsTerminal;
 use std::process::ExitCode;
@@ -31,6 +32,7 @@ fn cli() -> Command {
                 .help(t("cli.ui_lang")),
         )
         .subcommand(Command::new("update").about(t("cli.update")))
+        .subcommand(Command::new("refresh").about(t("cli.refresh")))
         .subcommand(Command::new("repos").about(t("cli.repos")))
         .subcommand(
             Command::new("search")
@@ -124,7 +126,8 @@ fn main() -> ExitCode {
 
     let matches = cli().get_matches();
     let result = match matches.subcommand() {
-        Some(("update", _)) => cmd_update(),
+        Some(("update", _)) => update::run(),
+        Some(("refresh", _)) => cmd_refresh(),
         Some(("repos", _)) => cmd_repos(),
         Some(("search", m)) => cmd_search(m),
         Some(("info", m)) => cmd_info(m),
@@ -181,12 +184,12 @@ fn norm(s: &str) -> String {
 fn ensure_catalogs() -> Res {
     if !repo::has_catalogs() {
         eprintln!("{}", t("update.first"));
-        cmd_update()?;
+        cmd_refresh()?;
     }
     Ok(())
 }
 
-fn cmd_update() -> Res {
+fn cmd_refresh() -> Res {
     let mut ok = 0;
     for r in repo::REPOS {
         match repo::update(r) {

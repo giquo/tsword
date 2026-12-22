@@ -86,7 +86,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     match &mut app.overlay {
         Overlay::Packages(p) => draw_packages(f, p, main),
         Overlay::Help(h) => draw_help(f, h, main),
-        Overlay::About => draw_about(f, main),
+        Overlay::About => draw_about(f, app.newer_version(), main),
         Overlay::Finder(fd) => draw_finder(f, fd, main),
         Overlay::Picker(p) => draw_picker(f, p, app.selector_rects[p.kind as usize], main),
         Overlay::Themes(p) => draw_themes(f, p, app.show_strongs, main),
@@ -799,15 +799,18 @@ const SWORD: &str = r"    _  (O)
 |_/  t S w o r d";
 
 /// Cuadro de `:about`: el logo, la versión y la licencia.
-fn draw_about(f: &mut Frame, area: Rect) {
+fn draw_about(f: &mut Frame, newer: Option<&str>, area: Rect) {
     let pal = theme::current();
     let dim = Style::new().fg(pal.dim);
     let logo = Style::new().fg(pal.accent).add_modifier(Modifier::BOLD);
-    let text = [
+    let mut text = vec![
         format!("tsword {}", env!("CARGO_PKG_VERSION")),
         t("about.text"),
         tf("about.license", &[("license", &env!("CARGO_PKG_LICENSE"))]),
     ];
+    if let Some(version) = newer {
+        text.push(tf("update.notice", &[("version", &version)]));
+    }
     // La espada entera va centrada como un bloque, sin descuadrar sus líneas.
     let art_w = SWORD.lines().map(|l| l.width()).max().unwrap_or(0);
     let text_w = text.iter().map(|l| l.width()).max().unwrap_or(0);

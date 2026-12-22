@@ -46,6 +46,7 @@ fn catch_signals() {}
 
 pub fn run() -> io::Result<()> {
     let mut app = app::App::new();
+    app.start_update_check();
     let mut saved = state::encode(&app.snapshot());
     let mut save = |app: &app::App| {
         let now = state::encode(&app.snapshot());

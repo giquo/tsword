@@ -59,6 +59,12 @@ pub struct Saved {
     /// Diccionario fijo en pantallas anchas.
     pub dict: bool,
     pub dict_pos: DictPos,
+    /// Consultar si hay versiones nuevas; cuándo se hizo, qué se encontró y
+    /// de cuál ya se avisó.
+    pub check_updates: bool,
+    pub update_checked: Option<u64>,
+    pub update_latest: Option<String>,
+    pub update_told: Option<String>,
     /// Clave del tema de colores.
     pub theme: Option<String>,
     /// Entrada abierta en el panel Strong: números, palabra y desplazamiento.
@@ -82,7 +88,7 @@ fn list(v: &str) -> Vec<String> {
 }
 
 pub fn parse(text: &str) -> Saved {
-    let mut s = Saved { dict: true, ..Default::default() };
+    let mut s = Saved { dict: true, check_updates: true, ..Default::default() };
     let mut search_forward = true;
     for line in text.lines() {
         let Some((k, v)) = line.split_once('=') else { continue };
@@ -95,6 +101,10 @@ pub fn parse(text: &str) -> Saved {
             "word" => s.word = v.parse().ok(),
             "strongs" => s.strongs = v == "1",
             "dict" => s.dict = v == "1",
+            "update.check" => s.check_updates = v == "1",
+            "update.checked" => s.update_checked = v.parse().ok(),
+            "update.latest" => s.update_latest = Some(v),
+            "update.told" => s.update_told = Some(v),
             "dict.pos" => s.dict_pos = DictPos::parse(&v).unwrap_or_default(),
             "theme" => s.theme = Some(v),
             "strong" => s.strong = list(&v),
@@ -148,6 +158,16 @@ pub fn encode(s: &Saved) -> String {
     }
     put("strongs", &u8::from(s.strongs));
     put("dict", &u8::from(s.dict));
+    put("update.check", &u8::from(s.check_updates));
+    if let Some(n) = s.update_checked {
+        put("update.checked", &n);
+    }
+    if let Some(v) = &s.update_latest {
+        put("update.latest", v);
+    }
+    if let Some(v) = &s.update_told {
+        put("update.told", v);
+    }
     put("dict.pos", &s.dict_pos.key());
     if let Some(t) = &s.theme {
         put("theme", t);
@@ -202,6 +222,10 @@ mod tests {
             word: Some(4),
             strongs: true,
             dict: false,
+            check_updates: false,
+            update_checked: Some(1_700_000_000),
+            update_latest: Some("0.0.9".into()),
+            update_told: Some("0.0.9".into()),
             dict_pos: DictPos::Left,
             theme: Some("bosque".into()),
             strong: vec!["G26".into(), "G25".into()],

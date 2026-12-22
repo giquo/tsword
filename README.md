@@ -31,7 +31,8 @@ Al volver a abrirla, la TUI queda exactamente como se dejó: paneles, versículo
 ## CLI
 
 ```sh
-tsword update                          # descarga los catálogos
+tsword refresh                         # descarga los catálogos
+tsword update                          # actualiza tsword
 tsword search -l es -s                 # Biblias en español con Strong
 tsword search reina valera
 tsword info SpaRV1909
@@ -52,6 +53,8 @@ Linux (x86_64) y Termux en Android (aarch64 y armv7), sin Rust ni compilar:
 ```sh
 curl -fsSL https://raw.githubusercontent.com/giquo/tsword/main/get.sh | sh
 ```
+
+Para actualizarlo: `tsword update`. La TUI avisa cuando hay una versión nueva (consulta GitHub una vez al día; se quita con `:set nocheckupdates`).
 
 Para quitarlo: el mismo comando con `| sh -s -- --uninstall`. Las Biblias, los ajustes y los resaltados no se tocan.
 

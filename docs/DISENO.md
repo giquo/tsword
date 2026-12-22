@@ -61,7 +61,8 @@ No dependemos de la biblioteca C++ de SWORD. Implementamos:
 ## CLI (etapa 1, ya funciona)
 
 ```
-tsword update                     # descarga catálogos
+tsword refresh                    # descarga catálogos
+tsword update                     # actualiza tsword
 tsword search [texto] [-l es] [-s] [-t bible|dictionary|commentary|book|all]
 tsword info SpaRV1909
 tsword install SpaRV1909 StrongsHebrew StrongsGreek

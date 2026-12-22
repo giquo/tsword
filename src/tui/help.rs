@@ -85,6 +85,7 @@ pub const SECTIONS: &[(&str, &[Entry])] = &[
             (":set nosync", "help.sync", ":set sync!"),
             (":lang es|en", "help.lang", ":lang "),
             ("gp", "help.gp", "gp"),
+            (":set nocheckupdates", "help.updates", ":set "),
         ],
     ),
     (
