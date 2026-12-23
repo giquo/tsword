@@ -1,5 +1,5 @@
 //! Temas de colores de la TUI. El tema activo es global (como el idioma):
-//! `current()` lo da y `set()` lo cambia. Se elige con `:tema` y se guarda
+//! `current()` lo da y `set()` lo cambia. Se elige con `:theme` y se guarda
 //! en `state.txt`.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -11,7 +11,7 @@ use super::text;
 use crate::i18n::t;
 
 pub struct Palette {
-    /// Nombre para `:tema` y `state.txt`; el visible es `theme.<key>`.
+    /// Nombre para `:theme` y `state.txt`; el visible es `theme.<key>`.
     pub key: &'static str,
     /// Fondo de la pantalla, que asoma entre los paneles.
     pub base: Color,
@@ -69,7 +69,7 @@ const fn rgb(r: u8, g: u8, b: u8) -> Color {
 pub const THEMES: &[Palette] = &[
     // El de siempre: colores con nombre de la terminal sobre gris azulado.
     Palette {
-        key: "noche",
+        key: "night",
         base: rgb(16, 17, 21),
         panel: rgb(26, 28, 35),
         panel_focus: rgb(31, 34, 42),
@@ -88,7 +88,7 @@ pub const THEMES: &[Palette] = &[
         hl: &highlight::DARK,
     },
     Palette {
-        key: "bosque",
+        key: "forest",
         base: rgb(13, 19, 15),
         panel: rgb(21, 31, 24),
         panel_focus: rgb(26, 38, 29),
@@ -107,7 +107,7 @@ pub const THEMES: &[Palette] = &[
         hl: &highlight::DARK,
     },
     Palette {
-        key: "oceano",
+        key: "ocean",
         base: rgb(10, 16, 27),
         panel: rgb(17, 27, 43),
         panel_focus: rgb(21, 34, 53),
@@ -126,7 +126,7 @@ pub const THEMES: &[Palette] = &[
         hl: &highlight::DARK,
     },
     Palette {
-        key: "vino",
+        key: "wine",
         base: rgb(21, 12, 17),
         panel: rgb(33, 19, 27),
         panel_focus: rgb(40, 24, 33),
@@ -165,7 +165,7 @@ pub const THEMES: &[Palette] = &[
     },
     // Alto contraste: negro puro y grises neutros.
     Palette {
-        key: "carbon",
+        key: "charcoal",
         base: rgb(0, 0, 0),
         panel: rgb(18, 18, 18),
         panel_focus: rgb(26, 26, 26),
@@ -200,26 +200,20 @@ pub fn set(i: usize) {
 }
 
 /// Busca un tema por su clave o por su nombre visible, sin importar
-/// mayúsculas ni tildes («oceano», «Océano», «ocean»).
+/// mayúsculas ni tildes («ocean», «Océano»). Las claves de antes, en
+/// español, siguen valiendo.
 pub fn find(name: &str) -> Option<usize> {
-    let norm = |s: &str| {
-        s.to_lowercase()
-            .chars()
-            .map(|c| match c {
-                'á' => 'a',
-                'é' => 'e',
-                'í' => 'i',
-                'ó' => 'o',
-                'ú' => 'u',
-                c => c,
-            })
-            .collect::<String>()
-    };
+    let norm = |s: &str| deunicode::deunicode(s).to_lowercase();
     let n = norm(name.trim());
-    if n.is_empty() {
-        return None;
-    }
-    THEMES.iter().position(|p| norm(p.key) == n || norm(&p.name()) == n)
+    let n = match n.as_str() {
+        "noche" => "night",
+        "bosque" => "forest",
+        "oceano" => "ocean",
+        "vino" => "wine",
+        "carbon" => "charcoal",
+        other => other,
+    };
+    THEMES.iter().position(|p| p.key == n || norm(&p.name()) == n)
 }
 
 #[cfg(test)]

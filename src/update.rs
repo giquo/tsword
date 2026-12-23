@@ -3,8 +3,11 @@
 //! cómo se instaló:
 //!
 //! - get.sh (`~/.local/bin`, `$PREFIX/bin` en Termux o cualquier otro
-//!   `…/bin`): get.sh otra vez, en la misma carpeta. Él comprueba la descarga.
-//! - `cargo install` (`~/.cargo/bin`): cargo otra vez, desde el repositorio.
+//!   `…/bin`): get.sh otra vez. Él comprueba la descarga; en las carpetas
+//!   del usuario elige dónde y deja una sola copia.
+//! - Carpeta de cargo (`~/.cargo/bin`): get.sh también, que pone ahí el
+//!   binario ya compilado donde lo hay (compilar en un teléfono o un
+//!   portátil pequeño tarda mucho). Si no, `cargo install` de la versión.
 //! - Cualquier otra forma (un binario en `target/`, un paquete): dice dónde
 //!   descargarlo.
 //!
@@ -104,10 +107,7 @@ fn detect(exe: Option<&Path>, cargo_bin: Option<&Path>) -> Method {
 /// `tsword update`.
 pub fn run() -> Result<(), String> {
     let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
-    let cargo_bin = std::env::var_os("CARGO_HOME")
-        .map(PathBuf::from)
-        .or_else(|| dirs::home_dir().map(|h| h.join(".cargo")))
-        .map(|c| c.join("bin"));
+    let cargo_bin = cargo_home().map(|c| c.join("bin"));
     let method = detect(exe.as_deref(), cargo_bin.as_deref());
     if method == Method::Other {
         return Err(tf("update.manual", &[("url", &LATEST)]));
@@ -121,20 +121,53 @@ pub fn run() -> Result<(), String> {
     eprintln!("{}", tf("update.out", &[("version", &latest)]));
     match method {
         Method::Script(prefix) => script(&prefix),
-        Method::Cargo => command(Command::new("cargo").args(["install", "--locked", "--git", REPO])),
+        // ~/.cargo, la carpeta sobre su bin.
+        Method::Cargo => match cargo_home() {
+            Some(prefix) if prebuilt() => script(&prefix),
+            _ => command(Command::new("cargo").args(["install", "--locked", "--git", REPO, "--tag", &format!("v{latest}")])),
+        },
         Method::Other => unreachable!(),
     }
 }
 
-/// get.sh otra vez, en el mismo prefijo; con sudo si no se puede escribir
+fn cargo_home() -> Option<PathBuf> {
+    std::env::var_os("CARGO_HOME").map(PathBuf::from).or_else(|| dirs::home_dir().map(|h| h.join(".cargo")))
+}
+
+/// Si `prefix` es una de las carpetas entre las que get.sh elige solo:
+/// `~/.local`, la de cargo o el `$PREFIX` de Termux.
+fn own(prefix: &Path) -> bool {
+    let usual = if cfg!(target_os = "android") {
+        std::env::var_os("PREFIX").map(PathBuf::from)
+    } else {
+        dirs::home_dir().map(|h| h.join(".local"))
+    };
+    [cargo_home(), usual].into_iter().flatten().any(|p| p == prefix)
+}
+
+/// Si los releases traen un binario para este sistema (los que toma get.sh).
+fn prebuilt() -> bool {
+    let linux = cfg!(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"));
+    let android = cfg!(all(target_os = "android", any(target_arch = "aarch64", target_arch = "arm")));
+    linux || android
+}
+
+/// get.sh otra vez. En las carpetas del usuario él elige dónde (y deja una
+/// sola copia); en otra, el mismo prefijo, con sudo si no se puede escribir
 /// ahí. El script se descarga entero antes de ejecutarlo: si la descarga
 /// falla, el error se ve en lugar de dar por buena una tubería vacía.
 fn script(prefix: &Path) -> Result<(), String> {
-    let probe = prefix.join("bin").join(".tsword-update");
-    let sudo = if std::fs::write(&probe, b"").is_ok() { "" } else { "sudo" };
-    let _ = std::fs::remove_file(&probe);
-    const RUN: &str = r#"script=$(curl -fsSL "$1") && printf '%s\n' "$script" | $3 sh -s -- --prefix "$2""#;
-    command(Command::new("sh").args(["-c", RUN, "sh", GET_SH]).arg(prefix).arg(sudo))
+    const RUN: &str = r#"script=$(curl -fsSL "$1") && printf '%s\n' "$script""#;
+    let mut cmd = Command::new("sh");
+    if own(prefix) {
+        cmd.args(["-c", &format!("{RUN} | sh"), "sh", GET_SH]);
+    } else {
+        let probe = prefix.join("bin").join(".tsword-update");
+        let sudo = if std::fs::write(&probe, b"").is_ok() { "" } else { "sudo" };
+        let _ = std::fs::remove_file(&probe);
+        cmd.args(["-c", &format!(r#"{RUN} | $3 sh -s -- --prefix "$2""#), "sh", GET_SH]).arg(prefix).arg(sudo);
+    }
+    command(&mut cmd)
 }
 
 fn command(cmd: &mut Command) -> Result<(), String> {

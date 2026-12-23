@@ -5,7 +5,8 @@
 #   curl -fsSL https://raw.githubusercontent.com/giquo/tsword/main/get.sh | sh
 #
 # Options, after `sh -s --` when piped:
-#   --prefix DIR   where to install (default ~/.local; Termux: $PREFIX)
+#   --prefix DIR   where to install (default: ~/.cargo if you have Rust,
+#                  else ~/.local or where it already is; Termux: $PREFIX)
 #   --version X    a given release (0.0.4) instead of the latest
 #   --uninstall    take it out again (same prefix)
 #
@@ -29,6 +30,7 @@ while [ $# -gt 0 ]; do
         --uninstall) uninstall=true ;;
         -h | --help)
             say "Usage: get.sh [--prefix DIR] [--version X] [--uninstall]"
+            say "Without --prefix, you end up with one tsword: another copy of yours is removed."
             say "Installs tsword from https://github.com/$repo/releases"
             exit 0 ;;
         *) die "unknown option: $1 (see --help)" ;;
@@ -52,24 +54,64 @@ if $termux; then
         arm | armv7* | armv8l) asset_arch=android-armv7 ;;
         *) die "Termux on $arch: there are only aarch64 and armv7 builds" ;;
     esac
-    [ -n "$prefix" ] || prefix=${PREFIX:?}
+    default=${PREFIX:?}
 elif [ "$os" = Linux ]; then
     case $arch in
         x86_64 | amd64) asset_arch=linux-x86_64 ;;
         *) die "no ready-made build for Linux on $arch. With Rust: cargo build --release" ;;
     esac
-    [ -n "$prefix" ] || prefix=${HOME:?}/.local
+    default=${HOME:?}/.local
 else
     die "no ready-made build for $os"
 fi
 
+# Without --prefix there's one copy of yours, always: it goes where that
+# one belongs, and one found elsewhere is removed. With Rust that's
+# cargo's folder, so `cargo install` and this write the same file. Not on
+# Termux, where building takes so long that downloading is the norm.
+cargo_home=${CARGO_HOME:-${HOME:?}/.cargo}
+in_path() { case ":$PATH:" in *":$1:"*) return 0 ;; *) return 1 ;; esac }
+one_copy=false
+if [ -z "$prefix" ]; then
+    one_copy=true
+    if $termux; then
+        prefix=$default
+    elif command -v cargo >/dev/null 2>&1 && in_path "$cargo_home/bin"; then
+        prefix=$cargo_home
+    elif [ -x "$cargo_home/bin/tsword" ]; then
+        prefix=$cargo_home
+    else
+        prefix=$default
+    fi
+fi
+
 bin=$prefix/bin/tsword
-doc=$prefix/share/doc/tsword
+# Cargo's folder has no share/ of its own.
+if [ "$prefix" = "$cargo_home" ]; then
+    doc=$HOME/.local/share/doc/tsword
+else
+    doc=$prefix/share/doc/tsword
+fi
+
+# The other copy of yours, if there is one: removed, or with --prefix,
+# where you chose what goes where, only mentioned.
+other_copies() {
+    for other in "$cargo_home/bin/tsword" "$default/bin/tsword"; do
+        [ "$other" != "$bin" ] && [ -x "$other" ] || continue
+        if $one_copy; then
+            rm -f "$other"
+            say "Removed the other copy, $other (if your shell still looks there: hash -r)"
+        else
+            say "Note: there's another tsword at $other."
+        fi
+    done
+}
 
 if $uninstall; then
     rm -fv "$bin" "$doc/README.md" "$doc/LICENSE"
     rmdir "$doc" 2>/dev/null || true
     say "tsword uninstalled from $prefix."
+    other_copies
     exit 0
 fi
 
@@ -120,4 +162,9 @@ case ":$PATH:" in
     *":$prefix/bin:"*) ;;
     *) say "Note: $prefix/bin isn't on your PATH; add it to run tsword by name." ;;
 esac
+other_copies
+# cargo won't write over a file it didn't put there.
+if [ "$prefix" = "$cargo_home" ] && ! grep -qs '^"tsword ' "$cargo_home/.crates.toml"; then
+    say "Note: to build over this copy with cargo later, use: cargo install --force"
+fi
 say "Done. Run: tsword"

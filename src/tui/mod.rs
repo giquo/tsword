@@ -4,6 +4,7 @@ mod app;
 mod clipboard;
 mod finder;
 mod help;
+mod links;
 mod highlight;
 mod packages;
 mod picker;
@@ -44,6 +45,11 @@ fn catch_signals() {
 
 #[cfg(not(unix))]
 fn catch_signals() {}
+
+/// El idioma guardado, o el que toca si no hay ninguno.
+pub fn saved_lang() -> crate::i18n::Lang {
+    state::language(&state::load())
+}
 
 pub fn run() -> io::Result<()> {
     let mut app = app::App::new();

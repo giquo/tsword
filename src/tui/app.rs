@@ -1,5 +1,6 @@
 //! Estado de la TUI y manejo de teclas (vim motions).
 
+use super::links::Link;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, mpsc};
 
@@ -55,11 +56,8 @@ pub enum Overlay {
     Finder(Box<Finder>),
     Picker(Box<Picker>),
     Themes(Box<ThemePicker>),
+    Settings(settings::Settings),
 }
-
-/// Jeremías 9:23 (RV1909), para la vista previa si la versión abierta no
-/// tiene el Antiguo Testamento.
-const JER_9_23: &str = "Así dijo Jehová: No se alabe el sabio en su sabiduría, ni en su valentía se alabe el valiente, ni el rico se alabe en sus riquezas.";
 
 /// El cuadro de temas: el tema marcado (que se ve a la derecha) y el
 /// versículo de muestra.
@@ -88,6 +86,7 @@ pub enum Align {
 }
 
 mod mouse;
+pub mod settings;
 pub use mouse::PaneView;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -114,6 +113,7 @@ pub struct Completion {
     pub selected: usize,
 }
 
+#[derive(Default)]
 pub struct StrongView {
     /// Números y palabra de la entrada (para guardarla entre sesiones).
     pub numbers: Vec<String>,
@@ -121,6 +121,13 @@ pub struct StrongView {
     pub title: String,
     pub body: String,
     pub scroll: usize,
+    /// Las referencias a otros números, según el último dibujo, y la elegida.
+    pub links: Vec<Link>,
+    pub selected: Option<usize>,
+    /// Hay que desplazarse hasta la elegida.
+    pub reveal: bool,
+    /// Las entradas por las que se llegó a esta.
+    pub back: Vec<StrongView>,
 }
 
 pub struct App {
@@ -136,12 +143,20 @@ pub struct App {
     pub overlay: Overlay,
     pub strong: Option<StrongView>,
     pub strong_focus: bool,
+    /// El idioma que se guarda (lo cambia `:lang`).
+    pub lang: i18n::Lang,
+    /// Comandos anteriores, y por dónde va `↑` en ellos: el sitio y lo que
+    /// se había escrito.
+    pub commands: Vec<String>,
+    recalled: Option<(usize, String)>,
     /// Dónde quedaron los selectores (versión, libro, capítulo) del panel
     /// con foco en el último dibujo.
     pub selector_rects: [Rect; 3],
     /// Paneles y diccionario del último dibujo, para el ratón.
     pub views: Vec<PaneView>,
     pub dict_rect: Rect,
+    /// Dónde quedó el texto de la entrada Strong, para tocar sus referencias.
+    pub dict_body: Rect,
     pub completion: Option<Completion>,
     pub show_strongs: bool,
     /// Panel del diccionario en pantallas anchas aunque no haya entrada
@@ -252,7 +267,11 @@ impl App {
             selector_rects: [Rect::default(); 3],
             views: Vec::new(),
             dict_rect: Rect::default(),
+            dict_body: Rect::default(),
             completion: None,
+            lang: state::language(&saved),
+            commands: saved.commands.clone(),
+            recalled: None,
             show_strongs: saved.strongs,
             show_dict: saved.dict,
             check_updates: saved.check_updates,
@@ -380,6 +399,8 @@ impl App {
             dict_pos: self.dict_pos,
             dictionary: self.dictionary.clone(),
             theme: Some(theme::current().key.to_string()),
+            lang: Some(self.lang.code().to_string()),
+            commands: self.commands.clone(),
             strong: strong.map(|v| v.numbers.clone()).unwrap_or_default(),
             strong_word: strong.and_then(|v| v.word.clone()),
             strong_scroll: strong.map_or(0, |v| v.scroll),
@@ -792,7 +813,32 @@ impl App {
             title,
             body: body.trim_end().to_string(),
             scroll: 0,
+            ..StrongView::default()
         });
+    }
+
+    /// Salta a la entrada de una referencia, dejando esta para volver.
+    pub fn follow_link(&mut self, number: &str) {
+        let old = self.strong.take();
+        self.show_strong(&[number.to_string()], None);
+        match (&mut self.strong, old) {
+            (Some(new), Some(mut old)) => {
+                new.back = std::mem::take(&mut old.back);
+                new.back.push(old);
+            }
+            // No está en los diccionarios: se queda la que había.
+            (None, old) => self.strong = old,
+            (Some(_), None) => {}
+        }
+    }
+
+    /// Vuelve a la entrada anterior. `false` si no hay.
+    fn link_back(&mut self) -> bool {
+        let Some(view) = &mut self.strong else { return false };
+        let Some(mut old) = view.back.pop() else { return false };
+        old.back = std::mem::take(&mut view.back);
+        self.strong = Some(old);
+        true
     }
 
     /// La Biblia de la que salen las traducciones: con Strong y en el idioma
@@ -1344,6 +1390,40 @@ impl App {
 
     /// `Tab` / `Shift-Tab` en la línea de comandos: abre el menú con las
     /// opciones del comando o pasa a la siguiente.
+    /// Guarda un comando; repetido, pasa a ser el último.
+    fn remember(&mut self, line: &str) {
+        let line = line.trim();
+        if line.is_empty() {
+            return;
+        }
+        self.commands.retain(|c| c != line);
+        self.commands.push(line.to_string());
+        let extra = self.commands.len().saturating_sub(HISTORY);
+        self.commands.drain(..extra);
+    }
+
+    /// Como en Vim: el comando anterior (o siguiente) que empieza por lo que
+    /// se había escrito.
+    fn recall(&mut self, older: bool) {
+        let Mode::Command(buf) = &self.mode else { return };
+        let (at, typed) = self.recalled.clone().unwrap_or_else(|| (self.commands.len(), buf.clone()));
+        let fits = |i: &usize| self.commands[*i].starts_with(&typed);
+        let found = if older {
+            (0..at).rev().find(fits)
+        } else {
+            (at + 1..self.commands.len()).find(fits)
+        };
+        let (at, line) = match found {
+            Some(i) => (i, self.commands[i].clone()),
+            // Pasado el último, lo que se estaba escribiendo.
+            None if !older => (self.commands.len(), typed.clone()),
+            None => return,
+        };
+        self.recalled = Some((at, typed));
+        self.completion = None;
+        self.mode = Mode::Command(line);
+    }
+
     fn complete(&mut self, line: &str, forward: bool) {
         match &mut self.completion {
             Some(c) => {
@@ -1395,7 +1475,9 @@ impl App {
             "v" | "version" | "e" => self.set_version(arg, None),
             "vs" | "vsplit" => self.set_version(arg, Some(Dir::Row)),
             "split" | "sp" => self.set_version(arg, Some(Dir::Col)),
+            "settings" | "ajustes" => self.open_settings(),
             "set" | "se" => match arg {
+                "" => self.open_settings(),
                 "strongs" | "strong" => self.show_strongs = true,
                 "nostrongs" | "nostrong" => self.show_strongs = false,
                 "strongs!" | "invstrongs" => self.show_strongs = !self.show_strongs,
@@ -1445,8 +1527,14 @@ impl App {
             "noh" | "nohlsearch" => self.message = None,
             "lang" => match i18n::Lang::parse(arg) {
                 Some(l) => {
-                    i18n::init(Some(l.code()));
-                    self.message = Some((t("cmd.lang_restart"), false));
+                    i18n::set(l);
+                    self.lang = l;
+                    // La entrada abierta tiene textos traducidos.
+                    if let Some(view) = &self.strong {
+                        let (numbers, word) = (view.numbers.clone(), view.word.clone());
+                        self.show_strong(&numbers, word.as_deref());
+                    }
+                    self.message = Some((tf("cmd.lang_set", &[("lang", &l.code())]), false));
                 }
                 None => self.message = Some((tf("cmd.unknown_option", &[("option", &arg)]), true)),
             },
@@ -1454,7 +1542,7 @@ impl App {
         }
     }
 
-    /// `:dic NOMBRE|todos|auto`: de qué diccionarios sale el panel Strong.
+    /// `:dict NAME|all|auto`: de qué diccionarios sale el panel Strong.
     fn set_dictionary(&mut self, arg: &str) {
         let current = || match self.dictionary.as_deref() {
             None => "auto".to_string(),
@@ -1638,7 +1726,7 @@ impl App {
             Some((spans, format!(" {} · {name} 9 ", b.name()), format!("{name} 9:23")))
         });
         let (spans, label, reference) = from_bible.unwrap_or_else(|| {
-            (markup::render(JER_9_23, Markup::Plain), " RV1909 · Jeremías 9 ".into(), "Jeremías 9:23".into())
+            (markup::render(&t("sample.verse"), Markup::Plain), format!(" {} ", t("sample.title")), t("sample.ref"))
         });
         self.overlay = Overlay::Themes(Box::new(ThemePicker {
             selected: theme::index(),
@@ -1730,11 +1818,22 @@ impl App {
                     return;
                 }
                 self.completion = None;
+                // `↑` / `↓` (o `Ctrl-p` / `Ctrl-n`): los comandos anteriores.
+                let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+                match key.code {
+                    KeyCode::Up => return self.recall(true),
+                    KeyCode::Down => return self.recall(false),
+                    KeyCode::Char('p') if ctrl => return self.recall(true),
+                    KeyCode::Char('n') if ctrl => return self.recall(false),
+                    _ => self.recalled = None,
+                }
+                let Mode::Command(buf) = &mut self.mode else { return };
                 match key.code {
                     KeyCode::Esc => self.mode = Mode::Normal,
                     KeyCode::Enter => {
                         let line = buf.clone();
                         self.mode = Mode::Normal;
+                        self.remember(&line);
                         self.command(&line);
                     }
                     KeyCode::Backspace => {
@@ -1833,6 +1932,7 @@ impl App {
                 }
                 return;
             }
+            Overlay::Settings(_) => return self.settings_key(key),
             Overlay::About | Overlay::Help(_) | Overlay::Finder(_) | Overlay::Picker(_) | Overlay::None => {}
         }
 
@@ -2186,6 +2286,38 @@ impl App {
     fn strong_key(&mut self, key: KeyEvent) -> bool {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let half = (self.view_height / 2).max(1);
+        // Las referencias: `w` y `b` las recorren, `Enter` salta y
+        // `Retroceso` (o `Ctrl-o`) vuelve.
+        if (key.code == KeyCode::Backspace || (ctrl && key.code == KeyCode::Char('o'))) && self.link_back() {
+            return true;
+        }
+        if let Some(view) = &mut self.strong {
+            let n = view.links.len();
+            match key.code {
+                KeyCode::Char('w' | 'b') if !ctrl && n > 0 => {
+                    let forward = key.code == KeyCode::Char('w');
+                    view.selected = Some(match view.selected {
+                        Some(i) if forward => (i + 1) % n,
+                        Some(i) => (i + n - 1) % n,
+                        // La primera a la vista.
+                        None => view.links.iter().position(|l| l.row >= view.scroll).unwrap_or(0),
+                    });
+                    view.reveal = true;
+                    return true;
+                }
+                KeyCode::Esc if view.selected.is_some() => {
+                    view.selected = None;
+                    return true;
+                }
+                KeyCode::Enter => {
+                    if let Some(number) = view.selected.and_then(|i| view.links.get(i)).map(|l| l.number.clone()) {
+                        self.follow_link(&number);
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
         // `Enter`: los versículos donde sale el número de la entrada.
         if key.code == KeyCode::Enter {
             let Some(number) = self.strong.as_ref().and_then(|v| v.numbers.first().cloned()) else { return false };
@@ -2280,6 +2412,7 @@ impl App {
                     }
                 }
             }
+            (Pending::Leader, ',') if !ctrl => self.open_settings(),
             (Pending::Leader, 'q') if !ctrl => {
                 if self.strong.is_some() {
                     self.strong = None;
@@ -2372,14 +2505,16 @@ fn version_label(c: &Conf) -> String {
 /// Las opciones de `:cmd` que empiezan por `arg`.
 const ALL_DICTIONARIES: &str = "*";
 
+/// Cuántos comandos se recuerdan.
+const HISTORY: usize = 50;
+
 fn is_dict_command(cmd: &str) -> bool {
     matches!(cmd, "dic" | "dict" | "diccionario")
 }
 
-/// Lo que ofrece `:dic` al pulsar `Tab`.
+/// Lo que ofrece `:dict` al pulsar `Tab`.
 fn dictionary_options() -> Vec<String> {
-    let all = if i18n::lang().code() == "es" { "todos" } else { "all" };
-    let mut out = vec!["auto".to_string(), all.to_string()];
+    let mut out = vec!["auto".to_string(), "all".to_string()];
     out.extend(repo::installed().into_iter().filter(|c| c.defines('H') || c.defines('G')).map(|c| c.name));
     out
 }
@@ -2404,7 +2539,7 @@ fn pick_dictionaries<'a>(dicts: &'a [Conf], prefix: char, chosen: Option<&str>, 
 fn completions(cmd: &str, arg: &str, modules: &[String]) -> Vec<String> {
     let arg = norm(arg);
     match cmd {
-        "set" | "se" => ["dict=derecha", "dict=izquierda", "dict=abajo"]
+        "set" | "se" => ["dict=right", "dict=left", "dict=bottom"]
             .iter()
             .filter(|o| o.starts_with(&arg))
             .map(|o| o.to_string())
@@ -2412,6 +2547,12 @@ fn completions(cmd: &str, arg: &str, modules: &[String]) -> Vec<String> {
         "v" | "version" | "e" | "vs" | "vsplit" | "split" | "sp" | "dic" | "dict" | "diccionario" => {
             modules.iter().filter(|m| norm(m).starts_with(&arg)).cloned().collect()
         }
+        "lang" => i18n::Lang::ALL.iter().map(|l| l.code()).filter(|c| c.starts_with(&arg)).map(String::from).collect(),
+        "hl" | "highlight" => ["yellow", "blue", "green", "orange", "user"]
+            .iter()
+            .filter(|c| c.starts_with(&arg))
+            .map(|c| c.to_string())
+            .collect(),
         "theme" | "tema" | "colorscheme" | "colo" => theme::THEMES
             .iter()
             .filter(|p| norm(p.key).starts_with(&arg) || norm(&p.name()).starts_with(&arg))
@@ -2459,7 +2600,8 @@ mod tests {
         let modules = vec!["NTV".to_string(), "RVR1960".to_string(), "SpaRV1909".to_string()];
         assert_eq!(completions("v", "", &modules), modules);
         assert_eq!(completions("vs", "s", &modules), vec!["SpaRV1909"]);
-        assert_eq!(completions("tema", "oce", &modules), vec!["oceano"]);
+        assert_eq!(completions("theme", "oce", &modules), vec!["ocean"]);
+        assert_eq!(completions("lang", "d", &modules), vec!["de"]);
         assert!(completions("q", "", &modules).is_empty());
     }
 }

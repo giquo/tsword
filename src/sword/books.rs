@@ -1,5 +1,7 @@
-//! Nombres de libros en español e inglés y lectura de referencias
+//! Nombres de libros en los idiomas de la interfaz y lectura de referencias
 //! ("Juan 3:16-18", "1 Jn 1.9", "Gen 1", "John.3.16").
+
+mod names;
 
 use super::versification::{BookDef, SystemDef};
 use crate::i18n::{self, Lang};
@@ -94,17 +96,33 @@ const ENGLISH: &[(&str, &[&str])] = &[
     ("Phlm", &["Phm"]),
 ];
 
+/// La tabla de nombres del idioma de la interfaz (el inglés es el de SWORD).
+fn localized() -> &'static [(&'static str, &'static str, &'static [&'static str])] {
+    match i18n::lang() {
+        Lang::En => &[],
+        Lang::Es => SPANISH,
+        Lang::Pt => names::PORTUGUESE,
+        Lang::Fr => names::FRENCH,
+        Lang::It => names::ITALIAN,
+        Lang::De => names::GERMAN,
+    }
+}
+
 /// Nombre para mostrar en el idioma de la interfaz.
 pub fn display_name(book: &BookDef) -> String {
-    if i18n::lang() == Lang::Es
-        && let Some((_, es, _)) = SPANISH.iter().find(|(o, _, _)| *o == book.osis) {
-            return es.to_string();
-        }
+    if let Some((_, name, _)) = localized().iter().find(|(o, _, _)| *o == book.osis) {
+        return name.to_string();
+    }
     // SWORD usa "I Samuel", "II Kings"...
     book.name
         .replacen("III ", "3 ", 1)
         .replacen("II ", "2 ", 1)
         .replacen("I ", "1 ", 1)
+}
+
+/// Como `norm`, pero con las tildes: en portugués `Jo` es Juan y `Jó`, Job.
+fn exact(s: &str) -> String {
+    s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
 pub fn norm(s: &str) -> String {
@@ -120,9 +138,12 @@ pub fn aliases(book: &BookDef) -> Vec<String> {
     v.push(norm(
         &book.name.replacen("III ", "3", 1).replacen("II ", "2", 1).replacen("I ", "1", 1),
     ));
-    if let Some((_, es, abbr)) = SPANISH.iter().find(|(o, _, _)| *o == book.osis) {
-        v.push(norm(es));
-        v.extend(abbr.iter().map(|a| norm(a)));
+    // El español y el inglés valen siempre; los demás, con su idioma.
+    for table in [SPANISH, localized()] {
+        if let Some((_, name, abbr)) = table.iter().find(|(o, _, _)| *o == book.osis) {
+            v.push(norm(name));
+            v.extend(abbr.iter().map(|a| norm(a)));
+        }
     }
     if let Some((_, abbr)) = ENGLISH.iter().find(|(o, _)| *o == book.osis) {
         v.extend(abbr.iter().map(|a| norm(a)));
@@ -143,6 +164,16 @@ pub fn find_book(sys: &SystemDef, query: &str) -> Result<&'static BookDef, BookE
     let q = norm(query);
     if q.is_empty() {
         return Err(BookError::Unknown);
+    }
+    // Primero, tal cual en el idioma de la interfaz.
+    let typed = exact(query);
+    let named = sys.books.iter().find(|b| {
+        localized()
+            .iter()
+            .any(|(o, name, abbr)| *o == b.osis && std::iter::once(name).chain(*abbr).any(|a| exact(a) == typed))
+    });
+    if let Some(b) = named {
+        return Ok(b);
     }
     let all: Vec<(&'static BookDef, Vec<String>)> =
         sys.books.iter().map(|b| (b, aliases(b))).collect();
@@ -259,6 +290,14 @@ mod tests {
     fn p(s: &str) -> (&'static str, (u16, u16), (u16, u16)) {
         let r = parse_ref(system("KJV").unwrap(), s).unwrap();
         (r.book.osis, r.start, r.end)
+    }
+
+    #[test]
+    fn every_language_names_the_same_books() {
+        let osis = |t: &[(&str, &str, &[&str])]| t.iter().map(|b| b.0.to_string()).collect::<Vec<_>>();
+        for table in [names::PORTUGUESE, names::FRENCH, names::ITALIAN, names::GERMAN] {
+            assert_eq!(osis(table), osis(SPANISH));
+        }
     }
 
     #[test]

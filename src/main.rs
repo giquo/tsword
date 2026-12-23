@@ -29,7 +29,7 @@ fn cli() -> Command {
             Arg::new("ui-lang")
                 .long("ui-lang")
                 .global(true)
-                .value_name("es|en")
+                .value_name("en|es|pt|fr|it|de")
                 .help(t("cli.ui_lang")),
         )
         .subcommand(Command::new("update").about(t("cli.update")))
@@ -128,7 +128,7 @@ fn main() -> ExitCode {
         .position(|a| a == "--ui-lang")
         .and_then(|i| args.get(i + 1).cloned())
         .or_else(|| args.iter().find_map(|a| a.strip_prefix("--ui-lang=").map(String::from)));
-    i18n::init(ui.as_deref());
+    i18n::init(ui.as_deref(), tui::saved_lang());
 
     let matches = cli().get_matches();
     let result = match matches.subcommand() {

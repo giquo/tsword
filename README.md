@@ -24,9 +24,27 @@ Una Biblia para la terminal, escrita en Rust.
 tsword        # abre la TUI (? o F1 muestra las teclas)
 ```
 
-`j`/`k` versículo · `{`/`}` capítulo · `[[`/`]]` libro · `:Jn 3:16` ir a · `/` buscar · `g/` reanudar la búsqueda · `w`/`W` palabra · `K` Strong · `gd` diccionario · `s` mostrar Strong · `gv`/`gb`/`gc` elegir versión, libro y capítulo · `Ctrl-w v` paralelo · `Ctrl-w b` enlazar/soltar panel · `gp` paquetes · `Espacio q` cerrar diccionario o panel · `:tema` colores · `:q` salir.
+`j`/`k` versículo · `{`/`}` capítulo · `[[`/`]]` libro · `:Jn 3:16` ir a · `/` buscar · `g/` reanudar la búsqueda · `w`/`W` palabra · `K` Strong (en su panel, `w`/`b` recorren las referencias a otros números, `Enter` salta y `Retroceso` vuelve) · `gd` diccionario · `s` mostrar Strong · `gv`/`gb`/`gc` elegir versión, libro y capítulo · `Ctrl-w v` paralelo · `Ctrl-w b` enlazar/soltar panel · `gp` paquetes · `Espacio q` cerrar diccionario o panel · `Espacio ,` ajustes · `:q` salir.
 
-Con ratón o pantalla táctil: toca un panel para enfocarlo y una palabra para poner ahí el cursor (otra vez para ver su número Strong); toca la versión, el libro o el capítulo para elegirlos; la rueda o deslizar desplaza. Para seleccionar texto con el ratón de la forma habitual, mantén `Shift`.
+Con ratón o pantalla táctil: toca un panel para enfocarlo y una palabra para poner ahí el cursor (otra vez para ver su número Strong); toca una referencia del panel Strong para ir a ese número; toca la versión, el libro o el capítulo para elegirlos; la rueda o deslizar desplaza. Para seleccionar texto con el ratón de la forma habitual, mantén `Shift`.
+
+### Comandos
+
+Los comandos van en inglés; `Tab` completa sus opciones y `↑`/`↓` (o `Ctrl-p`/`Ctrl-n`) recuperan los anteriores que empiecen por lo que lleves escrito.
+
+| Comando | Para qué |
+|---|---|
+| `:find TEXT` | buscar en toda la Biblia |
+| `:strong G26` | número Strong |
+| `:v MOD` | cambiar de versión |
+| `:vs MOD` · `:split MOD` · `:close` · `:only` | paneles |
+| `:dict NAME\|all\|auto` | diccionarios del panel Strong |
+| `:set dict=right\|left\|bottom` · `:set strongs` | ajustes |
+| `:hl yellow\|blue\|green\|orange\|user` · `:hl x` | resaltar |
+| `:theme NAME` | colores |
+| `:lang en\|es\|pt\|fr\|it\|de` | idioma de la interfaz |
+| `:settings` (o `Espacio ,`) | todos los ajustes en un cuadro |
+| `:pkg` · `:help` · `:about` · `:q` | paquetes, ayuda, acerca de, salir |
 
 Al volver a abrirla, la TUI queda exactamente como se dejó: paneles, versículos, panel Strong y tema.
 
@@ -47,7 +65,7 @@ tsword remove SpaRV1909
 tsword import ~/Downloads/MyBible      # módulos de MyBible
 ```
 
-Para usar la interfaz en inglés: `--ui-lang en` o `TSWORD_LANG=en`.
+La interfaz está en inglés, español, portugués, francés, italiano y alemán. La primera vez se usa el idioma del sistema; `:lang pt` lo cambia y queda guardado. `--ui-lang` o `TSWORD_LANG` lo fijan por una vez.
 
 ## Módulos de MyBible
 
@@ -63,7 +81,9 @@ Linux (x86_64) y Termux en Android (aarch64 y armv7), sin Rust ni compilar:
 curl -fsSL https://raw.githubusercontent.com/giquo/tsword/main/get.sh | sh
 ```
 
-Para actualizarlo: `tsword update`. La TUI avisa cuando hay una versión nueva (consulta GitHub una vez al día; se quita con `:set nocheckupdates`).
+Queda una sola copia: en `~/.cargo/bin` si tienes Rust, si no en `~/.local/bin` (Termux: `$PREFIX/bin`); si había otra en la otra carpeta, se borra. Con `--prefix DIR` eliges tú y no se borra nada.
+
+Para actualizarlo: `tsword update`, que baja el binario ya compilado cuando lo hay, también si se instaló con cargo. La TUI avisa cuando hay una versión nueva (consulta GitHub una vez al día; se quita con `:set nocheckupdates`).
 
 Para quitarlo: el mismo comando con `| sh -s -- --uninstall`. Las Biblias, los ajustes y los resaltados no se tocan.
 

@@ -1,5 +1,7 @@
 //! Dibujo de la TUI.
 
+use super::app::settings::Row as Setting;
+use super::links::{self, Link};
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -93,8 +95,10 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         Overlay::Finder(fd) => draw_finder(f, fd, main),
         Overlay::Picker(p) => draw_picker(f, p, app.selector_rects[p.kind as usize], main),
         Overlay::Themes(p) => draw_themes(f, p, app.show_strongs, main),
+        Overlay::Settings(_) => {}
         Overlay::None => {}
     }
+    draw_settings(f, app, main);
     draw_completion(f, app, main);
 }
 
@@ -381,23 +385,54 @@ fn draw_strong(f: &mut Frame, app: &mut App, area: Rect, bounds: Rect) {
         return;
     };
     let focused = app.strong_focus;
-    let inner = panel(f, area, bounds, title(format!(" Strong · {} ", view.title), focused), panel_bg(focused)).inner(Margin::new(1, 0));
-    let lines: Vec<Line> = view
-        .body
-        .lines()
-        .map(|l| {
-            if l.starts_with("── ") {
-                Line::styled(l.to_string(), Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD))
-            } else {
-                Line::raw(l.to_string())
-            }
-        })
-        .collect();
+    // De dónde se vino, si se llegó por una referencia.
+    let from = view.back.last().map(|v| format!(" ← {}", v.numbers.join(" "))).unwrap_or_default();
+    let head = format!(" Strong · {}{from} ", view.title);
+    let inner = panel(f, area, bounds, title(head, focused), panel_bg(focused)).inner(Margin::new(1, 0));
     let width = inner.width.max(1) as usize;
-    let total: usize = lines.iter().map(|l| l.width().div_ceil(width).max(1)).sum();
-    let p = Paragraph::new(lines).wrap(Wrap { trim: false });
-    view.scroll = view.scroll.min(total.saturating_sub(inner.height as usize));
-    f.render_widget(p.scroll((view.scroll as u16, 0)), inner);
+    let mut lines = Vec::new();
+    view.links.clear();
+    for l in view.body.lines() {
+        let header = l.starts_with("── ");
+        // Las referencias a la propia entrada no llevan a ninguna parte.
+        let mut refs = if header { Vec::new() } else { links::refs(l) };
+        refs.retain(|r| !view.numbers.contains(&r.1));
+        for row in links::wrap(l, width) {
+            let text = &l[row.clone()];
+            if header {
+                lines.push(Line::styled(text.to_string(), Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)));
+                continue;
+            }
+            let mut spans = Vec::new();
+            let mut at = row.start;
+            for (r, number) in refs.iter().filter(|r| r.0.start >= row.start && r.0.end <= row.end) {
+                let x = l[row.start..r.start].width() as u16;
+                let mut style = Style::new().fg(theme::current().accent).add_modifier(Modifier::UNDERLINED);
+                if focused && view.selected == Some(view.links.len()) {
+                    style = style.add_modifier(Modifier::REVERSED);
+                }
+                view.links.push(Link { row: lines.len(), x: x..x + l[r.clone()].width() as u16, number: number.clone() });
+                spans.push(Span::raw(l[at..r.start].to_string()));
+                spans.push(Span::styled(l[r.clone()].to_string(), style));
+                at = r.end;
+            }
+            spans.push(Span::raw(l[at..row.end].to_string()));
+            lines.push(Line::from(spans));
+        }
+    }
+    let height = inner.height as usize;
+    if std::mem::take(&mut view.reveal)
+        && let Some(link) = view.selected.and_then(|i| view.links.get(i))
+    {
+        if link.row < view.scroll {
+            view.scroll = link.row;
+        } else if link.row >= view.scroll + height {
+            view.scroll = link.row + 1 - height;
+        }
+    }
+    view.scroll = view.scroll.min(lines.len().saturating_sub(height));
+    app.dict_body = inner;
+    f.render_widget(Paragraph::new(lines).scroll((view.scroll as u16, 0)), inner);
 }
 
 fn draw_status(f: &mut Frame, app: &App, area: Rect) {
@@ -408,6 +443,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         (_, Overlay::Finder(_)) => (t("mode.finder"), Color::Magenta),
         (_, Overlay::Picker(_)) => (t("mode.select"), Color::Cyan),
         (_, Overlay::Themes(_)) => (t("mode.themes"), theme::current().accent),
+        (_, Overlay::Settings(_)) => (t("mode.settings"), theme::current().accent),
         _ if app.visual.is_some() => (t("mode.visual"), Color::Magenta),
         _ if app.strong_focus => ("STRONG".to_string(), Color::Yellow),
         _ => (t("mode.normal"), theme::current().accent),
@@ -869,6 +905,50 @@ fn draw_about(f: &mut Frame, newer: Option<&str>, area: Rect) {
     lines.extend(text.into_iter().map(|l| Line::raw(l).centered()));
     lines.push(Line::styled(t("about.close"), dim).centered());
     f.render_widget(Paragraph::new(lines), inner);
+}
+
+/// El cuadro de ajustes: nombre, valor y el comando que hace lo mismo.
+fn draw_settings(f: &mut Frame, app: &mut App, area: Rect) {
+    if !matches!(app.overlay, Overlay::Settings(_)) {
+        return;
+    }
+    let rows = app.setting_rows();
+    let Overlay::Settings(state) = &mut app.overlay else { return };
+    let pal = theme::current();
+    let dim = Style::new().fg(pal.dim);
+    let hint = t("settings.hint");
+    let widest = |w: fn(&Setting) -> &str| rows.iter().map(|r| w(r).width()).max().unwrap_or(0);
+    let (label_w, value_w, command_w) = (widest(|r| &r.label), widest(|r| &r.value), widest(|r| &r.command));
+    let wanted = (label_w + value_w + command_w + 12).max(hint.width() + 4);
+    let width = (wanted as u16).min(area.width);
+    let height = (rows.len() as u16 + 5).min(area.height);
+    let rect = Rect { x: area.x + (area.width - width) / 2, y: area.y + (area.height - height) / 2, width, height };
+    f.render_widget(Clear, rect);
+    let head = Span::styled(format!(" {} ", t("settings.title")), Style::new().fg(pal.accent).add_modifier(Modifier::BOLD));
+    let inner = panel(f, rect, rect, head, pal.overlay).inner(Margin::new(1, 0));
+    let [_, list, keys] =
+        Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(1)]).areas(inner);
+    let visible = usize::from(list.height).max(1);
+    state.scroll = state.scroll.min(state.selected).max((state.selected + 1).saturating_sub(visible));
+    (state.area, state.list) = (rect, list);
+    // En pantallas estrechas sobra el comando.
+    let commands = usize::from(list.width) >= label_w + value_w + command_w + 6;
+    for (y, (i, row)) in (list.y..list.bottom()).zip(rows.iter().enumerate().skip(state.scroll)) {
+        let sel = i == state.selected;
+        let line = Rect { y, height: 1, ..list };
+        let pad = " ".repeat(label_w.saturating_sub(row.label.width()) + 2);
+        let text = Line::from(vec![
+            Span::styled(if sel { "▌ " } else { "  " }, Style::new().fg(pal.accent)),
+            Span::raw(format!("{}{pad}", row.label)),
+            Span::styled(row.value.clone(), Style::new().fg(pal.accent).add_modifier(Modifier::BOLD)),
+        ]);
+        let style = if sel { Style::new().bg(pal.sel) } else { Style::new() };
+        f.render_widget(Paragraph::new(text).style(style), line);
+        if commands {
+            f.render_widget(Paragraph::new(Span::styled(row.command.clone(), dim)).right_aligned(), line);
+        }
+    }
+    f.render_widget(Paragraph::new(Line::styled(hint, dim)), keys);
 }
 
 fn draw_help(f: &mut Frame, h: &mut Help, area: Rect) {

@@ -5,6 +5,7 @@
 //! Se guarda mientras la TUI está abierta (cuando algo cambia) y al salir,
 //! así que también sobrevive a cerrar la ventana de la terminal.
 
+use crate::i18n::Lang;
 use std::collections::BTreeMap;
 use std::fs;
 
@@ -59,7 +60,7 @@ pub struct Saved {
     /// Diccionario fijo en pantallas anchas.
     pub dict: bool,
     pub dict_pos: DictPos,
-    /// Diccionario Strong elegido con `:dic`: un módulo o `*` (todos); sin
+    /// Diccionario Strong elegido con `:dict`: un módulo o `*` (todos); sin
     /// él, los del idioma de la interfaz.
     pub dictionary: Option<String>,
     /// Consultar si hay versiones nuevas; cuándo se hizo, qué se encontró y
@@ -70,6 +71,10 @@ pub struct Saved {
     pub update_told: Option<String>,
     /// Clave del tema de colores.
     pub theme: Option<String>,
+    /// Idioma de la interfaz.
+    pub lang: Option<String>,
+    /// Comandos escritos con `:`, del más antiguo al último.
+    pub commands: Vec<String>,
     /// Entrada abierta en el panel Strong: números, palabra y desplazamiento.
     pub strong: Vec<String>,
     pub strong_word: Option<String>,
@@ -110,6 +115,8 @@ pub fn parse(text: &str) -> Saved {
             "update.told" => s.update_told = Some(v),
             "dict.pos" => s.dict_pos = DictPos::parse(&v).unwrap_or_default(),
             "theme" => s.theme = Some(v),
+            "lang" => s.lang = Some(v),
+            "command" => s.commands.push(v),
             "dict.module" => s.dictionary = Some(v),
             "strong" => s.strong = list(&v),
             "strong.word" => s.strong_word = Some(v),
@@ -134,6 +141,13 @@ pub fn parse(text: &str) -> Saved {
         q.1 = search_forward;
     }
     s
+}
+
+/// El idioma guardado. Sin él: español si ya se usaba tsword (era el único
+/// por defecto), y si es la primera vez, el del sistema.
+pub fn language(s: &Saved) -> Lang {
+    let used = || path().exists();
+    s.lang.as_deref().and_then(Lang::parse).unwrap_or_else(|| if used() { Lang::Es } else { Lang::system() })
 }
 
 pub fn load() -> Saved {
@@ -178,6 +192,12 @@ pub fn encode(s: &Saved) -> String {
     }
     if let Some(t) = &s.theme {
         put("theme", t);
+    }
+    if let Some(l) = &s.lang {
+        put("lang", l);
+    }
+    for c in &s.commands {
+        put("command", c);
     }
     if !s.strong.is_empty() {
         put("strong", &s.strong.join(","));

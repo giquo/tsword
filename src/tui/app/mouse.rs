@@ -94,6 +94,7 @@ impl App {
                 }
                 return;
             }
+            Overlay::Settings(_) => return self.settings_click(at),
             _ => return,
         }
         self.message = None;
@@ -101,6 +102,9 @@ impl App {
             self.open_chip(chip);
         } else if self.dict_rect.contains(at) {
             self.strong_focus = self.strong.is_some();
+            if let Some(number) = self.link_at(at) {
+                self.follow_link(&number);
+            }
         } else if let Some(i) = self.pane_at(at) {
             let again = i == self.focus && !self.strong_focus;
             self.focus_pane(i);
@@ -114,6 +118,16 @@ impl App {
                 self.strong_under_cursor();
             }
         }
+    }
+
+    /// La referencia tocada en la entrada Strong.
+    fn link_at(&self, at: Position) -> Option<String> {
+        let (view, body) = (self.strong.as_ref()?, self.dict_body);
+        if !body.contains(at) {
+            return None;
+        }
+        let (row, x) = (view.scroll + usize::from(at.y - body.y), at.x - body.x);
+        view.links.iter().find(|l| l.row == row && l.x.contains(&x)).map(|l| l.number.clone())
     }
 
     fn pane_at(&self, at: Position) -> Option<usize> {

@@ -47,7 +47,7 @@ pub const SECTIONS: &[(&str, &[Entry])] = &[
             ("/", "help.search", "/"),
             ("g/", "help.resume", "g/"),
             ("n N", "help.next", "n"),
-            (":find TEXTO", "help.find", ":find "),
+            (":find TEXT", "help.find", ":find "),
             ("Tab  S-Tab", "help.find_version", ""),
             ("↑ ↓  ^p ^n", "help.find_move", ""),
             ("Esc  j k  i", "help.find_normal", ""),
@@ -57,10 +57,11 @@ pub const SECTIONS: &[(&str, &[Entry])] = &[
         "help.sec.study",
         &[
             ("K", "help.k", "K"),
+            ("w b  Enter  ⌫", "help.links", ""),
             (":strong G26", "help.strong", ":strong "),
             ("/ G26", "help.strong_search", "/"),
             ("v V  y  Y", "help.visual", "v"),
-            ("r1-5  ra rz rv rn ru  rx", "help.highlight", "r"),
+            ("r1-5  ry rb rg ro ru  rx", "help.highlight", "r"),
             (":hl COLOR  :hl user #RRGGBB", "help.hl_cmd", ":hl "),
             ("m{a-z}  '{a-z}  ''", "help.marks", ""),
         ],
@@ -79,20 +80,21 @@ pub const SECTIONS: &[(&str, &[Entry])] = &[
     (
         "help.sec.settings",
         &[
-            (":tema  :tema NOMBRE", "help.theme", ":tema"),
+            ("Space ,", "help.settings", " ,"),
+            (":theme  :theme NAME", "help.theme", ":theme"),
             ("s  :set strongs", "help.s", "s"),
             ("gd  :set nodict", "help.dict", "gd"),
-            (":set dict=derecha|izquierda|abajo", "help.dict_pos", ":set "),
+            (":set dict=right|left|bottom", "help.dict_pos", ":set "),
             (":set nosync", "help.sync", ":set sync!"),
-            (":lang es|en", "help.lang", ":lang "),
+            (":lang en|es|pt|fr|it|de", "help.lang", ":lang "),
             ("gp", "help.gp", "gp"),
             (":set nocheckupdates", "help.updates", ":set "),
-            (":dic NOMBRE|todos|auto", "help.dic", ":dic "),
+            (":dict NAME|all|auto", "help.dic", ":dict "),
         ],
     ),
     (
         "help.sec.general",
-        &[("?  F1", "help.help", ""), (":about", "help.about", ":about"), ("Space q", "help.q", " q"), (":q", "help.quit", ":q")],
+        &[("?  F1", "help.help", ""), (":  ↑ ↓", "help.history", ":"), (":about", "help.about", ":about"), ("Space q", "help.q", " q"), (":q", "help.quit", ":q")],
     ),
 ];
 
