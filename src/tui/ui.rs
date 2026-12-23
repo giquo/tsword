@@ -7,7 +7,7 @@ use ratatui::widgets::{Block, Cell, Clear, List, ListItem, ListState, Paragraph,
 use ratatui::Frame;
 use unicode_width::UnicodeWidthStr;
 
-use super::app::{Align, App, HighlightMenu, Mode, Overlay, ThemePicker};
+use super::app::{Align, App, HighlightMenu, Mode, Overlay, PaneView, ThemePicker};
 use super::finder::{self, Finder, Hit, Index};
 use super::help::{self, Help};
 use super::highlight;
@@ -67,8 +67,11 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         (r, d)
     };
 
+    app.views.clear();
+    app.dict_rect = Rect::default();
     draw_panes(f, app, reader, main);
     if beside || below {
+        app.dict_rect = dict;
         draw_strong(f, app, dict, main);
     }
     draw_status(f, app, status);
@@ -200,9 +203,11 @@ fn draw_panes(f: &mut Frame, app: &mut App, area: Rect, bounds: Rect) {
         ];
         let mut head = Vec::new();
         let mut x = rect.x;
+        let mut view = PaneView::default();
         for (k, chip) in chips.into_iter().enumerate() {
             let chip = format!(" {chip} ▾ ");
             let width = chip.width() as u16;
+            view.chips[k] = Rect { x, y: rect.y, width, height: 1 }.intersection(rect);
             if i == app.focus {
                 app.selector_rects[k] = Rect { x, y: rect.y, width, height: 1 };
             }
@@ -223,6 +228,7 @@ fn draw_panes(f: &mut Frame, app: &mut App, area: Rect, bounds: Rect) {
             let p = Paragraph::new(vec![Line::raw(""), Line::styled(t("tui.no_text"), Style::new().fg(theme::current().dim))])
                 .centered();
             f.render_widget(p, inner);
+            app.views.push(view);
             continue;
         }
         let word = if i == app.focus { pane.word } else { None };
@@ -256,6 +262,11 @@ fn draw_panes(f: &mut Frame, app: &mut App, area: Rect, bounds: Rect) {
 
         let visible: Vec<Line> = laid.lines.into_iter().skip(pane.scroll).take(height).collect();
         f.render_widget(Paragraph::new(visible), inner);
+        view.body = inner;
+        view.scroll = pane.scroll;
+        view.starts = laid.starts.clone();
+        view.words = laid.words;
+        app.views.push(view);
 
         if i == app.focus {
             app.view_height = height;
@@ -284,12 +295,15 @@ fn draw_picker(f: &mut Frame, p: &mut Picker, anchor: Rect, area: Rect) {
     let rect = Rect { x, y, width, height };
     f.render_widget(Clear, rect);
     f.render_widget(Block::new().style(Style::new().bg(pal.overlay).fg(pal.fg)), rect);
+    p.area = rect;
+    p.body = Rect::default();
     if height < 2 {
         return;
     }
     let [query, body, _] =
         Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(1)]).areas(rect);
     let body = body.inner(Margin::new(1, 0));
+    p.body = body;
     f.render_widget(
         Paragraph::new(Line::from(vec![
             Span::styled(" / ", Style::new().fg(pal.accent).add_modifier(Modifier::BOLD)),

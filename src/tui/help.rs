@@ -92,7 +92,7 @@ pub const SECTIONS: &[(&str, &[Entry])] = &[
     ),
     (
         "help.sec.general",
-        &[("?  F1", "help.help", ""), (":about", "help.about", ":about"), ("q  :q", "help.q", "")],
+        &[("?  F1", "help.help", ""), (":about", "help.about", ":about"), ("Space q", "help.q", " q"), (":q", "help.quit", ":q")],
     ),
 ];
 

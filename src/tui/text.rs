@@ -105,6 +105,8 @@ pub struct Laid {
     pub starts: Vec<(u16, usize)>,
     /// Línea de la palabra bajo el cursor (o del versículo actual).
     pub cursor_line: usize,
+    /// (línea, columna inicial, columna final, palabra) de cada palabra.
+    pub words: Vec<(usize, u16, u16, usize)>,
 }
 
 pub struct Theme {
@@ -147,6 +149,7 @@ pub fn layout(
     let width = (width as usize).max(GUTTER + 10);
     let mut lines: Vec<Line<'static>> = Vec::new();
     let mut starts = Vec::new();
+    let mut words = Vec::new();
     let mut cursor_line = 0;
 
     for verse in verses {
@@ -220,6 +223,7 @@ pub fn layout(
                         st = st.patch(theme.cursor);
                         cursor_line = lines.len();
                     }
+                    words.push((lines.len(), used as u16, (used + w) as u16, word_idx));
                     line.push(Span::styled(text.clone(), st));
                     if !marker.is_empty() {
                         line.push(Span::styled(marker, theme.strong));
@@ -243,7 +247,7 @@ pub fn layout(
             }
         }
     }
-    Laid { lines, starts, cursor_line }
+    Laid { lines, starts, cursor_line, words }
 }
 
 #[cfg(test)]
@@ -271,6 +275,11 @@ mod tests {
         let laid = layout(&verses, 20, false, (1, Some(7)), None, &BTreeMap::new(), &Theme::default());
         assert!(laid.lines.len() > 1);
         assert_eq!(laid.cursor_line, laid.lines.len() - 1);
+        // Las columnas de cada palabra son las que se dibujan.
+        let (line, from, to, _) = laid.words[7];
+        let drawn: String = laid.lines[line].spans.iter().map(|s| s.content.as_ref()).collect();
+        let cells: String = drawn.chars().skip(from.into()).take((to - from).into()).collect();
+        assert_eq!(cells, "ocho");
     }
 
     #[test]

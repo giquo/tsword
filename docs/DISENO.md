@@ -130,7 +130,11 @@ Paneles de lectura y diccionario Strong (`K` lo llena; en pantallas anchas está
 | `Ctrl-o` / `Ctrl-i` (Tab) | historial de saltos: atrás / adelante |
 | `gp` | gestor de paquetes |
 | `?`, `F1`, `:help` | ayuda con las teclas |
-| `q` | cerrar el panel Strong o el panel actual; con uno solo, salir |
+| `Espacio q` | cerrar el panel Strong o, si no está abierto, el panel actual (`q` sola no cierra; para salir, `:q`) |
+
+### Ratón y pantalla táctil
+
+Un toque enfoca el panel y pone el cursor en el versículo o la palabra; en la palabra que ya lo tiene, abre su número Strong. Los botones de versión, libro y capítulo abren sus listas, donde se elige tocando; tocar fuera las cierra. La rueda (o deslizar) avanza por el texto, el diccionario y las listas. En los demás cuadros los toques todavía no hacen nada.
 
 ### Comandos `:`
 

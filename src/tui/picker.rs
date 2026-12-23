@@ -1,6 +1,8 @@
 //! Los selectores de cada panel: versión, libro y capítulo. Aquí están el
 //! filtrado y la selección; el dibujo va en `ui.rs`.
 
+use ratatui::layout::{Position, Rect};
+
 use crate::sword::books;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -45,13 +47,16 @@ pub struct Picker {
     /// pone el dibujo.
     pub columns: usize,
     pub offset: usize,
+    /// El desplegable y su lista en el último dibujo.
+    pub area: Rect,
+    pub body: Rect,
 }
 
 impl Picker {
     pub fn new(kind: Kind, items: Vec<Item>, current: usize) -> Picker {
         let matches = (0..items.len()).collect();
         let selected = current.min(items.len().saturating_sub(1));
-        Picker { kind, items, query: String::new(), matches, selected, current, columns: 1, offset: 0 }
+        Picker { kind, items, query: String::new(), matches, selected, current, columns: 1, offset: 0, area: Rect::default(), body: Rect::default() }
     }
 
     /// Vuelve a filtrar: primero las coincidencias exactas, luego las que
@@ -85,6 +90,25 @@ impl Picker {
     /// Mueve la selección `delta` elementos, sin salirse.
     pub fn step(&mut self, delta: isize) {
         self.selected = self.selected.saturating_add_signed(delta).min(self.matches.len().saturating_sub(1));
+    }
+
+    /// La posición en `matches` de lo que se ve en la celda `at`.
+    pub fn index_at(&self, at: Position) -> Option<usize> {
+        if !self.body.contains(at) {
+            return None;
+        }
+        let row = self.offset + usize::from(at.y - self.body.y);
+        let i = if self.kind == Kind::Chapter {
+            // Cada capítulo ocupa 5 columnas.
+            let col = usize::from(at.x - self.body.x) / 5;
+            if col >= self.columns {
+                return None;
+            }
+            row * self.columns + col
+        } else {
+            row
+        };
+        (i < self.matches.len()).then_some(i)
     }
 
     /// El índice en `items` del elemento marcado.

@@ -24,7 +24,9 @@ Una Biblia para la terminal, escrita en Rust.
 tsword        # abre la TUI (? o F1 muestra las teclas)
 ```
 
-`j`/`k` versículo · `{`/`}` capítulo · `[[`/`]]` libro · `:Jn 3:16` ir a · `/` buscar · `g/` reanudar la búsqueda · `w`/`W` palabra · `K` Strong · `gd` diccionario · `s` mostrar Strong · `gv`/`gb`/`gc` elegir versión, libro y capítulo · `Ctrl-w v` paralelo · `Ctrl-w b` enlazar/soltar panel · `gp` paquetes · `:tema` colores · `:q` salir.
+`j`/`k` versículo · `{`/`}` capítulo · `[[`/`]]` libro · `:Jn 3:16` ir a · `/` buscar · `g/` reanudar la búsqueda · `w`/`W` palabra · `K` Strong · `gd` diccionario · `s` mostrar Strong · `gv`/`gb`/`gc` elegir versión, libro y capítulo · `Ctrl-w v` paralelo · `Ctrl-w b` enlazar/soltar panel · `gp` paquetes · `Espacio q` cerrar diccionario o panel · `:tema` colores · `:q` salir.
+
+Con ratón o pantalla táctil: toca un panel para enfocarlo y una palabra para poner ahí el cursor (otra vez para ver su número Strong); toca la versión, el libro o el capítulo para elegirlos; la rueda o deslizar desplaza. Para seleccionar texto con el ratón de la forma habitual, mantén `Shift`.
 
 Al volver a abrirla, la TUI queda exactamente como se dejó: paneles, versículos, panel Strong y tema.
 

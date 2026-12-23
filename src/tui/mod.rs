@@ -17,7 +17,8 @@ use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use ratatui::crossterm::event::{self, Event, KeyEventKind};
+use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, MouseEventKind};
+use ratatui::crossterm::execute;
 
 /// Se pone en `true` con SIGTERM, para salir restaurando la terminal.
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -56,6 +57,13 @@ pub fn run() -> io::Result<()> {
         }
     };
     let mut terminal = ratatui::init();
+    // El gancho de `init` no suelta el ratón.
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = execute!(io::stdout(), DisableMouseCapture);
+        hook(info);
+    }));
+    let _ = execute!(io::stdout(), EnableMouseCapture);
     catch_signals();
     let result = (|| -> io::Result<()> {
         loop {
@@ -65,16 +73,27 @@ pub fn run() -> io::Result<()> {
             if app.quit || STOP.load(Ordering::Relaxed) {
                 return Ok(());
             }
-            if event::poll(Duration::from_millis(150))?
-                && let Event::Key(key) = event::read()?
-                && key.kind == KeyEventKind::Press
-            {
-                app.key(key);
+            if event::poll(Duration::from_millis(150))? {
+                loop {
+                    match event::read()? {
+                        Event::Key(key) if key.kind == KeyEventKind::Press => app.key(key),
+                        // Mover el ratón no hace nada: ni se redibuja.
+                        Event::Mouse(m) if matches!(m.kind, MouseEventKind::Moved | MouseEventKind::Drag(_) | MouseEventKind::Up(_)) => {
+                            if event::poll(Duration::ZERO)? {
+                                continue;
+                            }
+                        }
+                        Event::Mouse(m) => app.mouse(m),
+                        _ => {}
+                    }
+                    break;
+                }
             }
             app.tick();
         }
     })();
     save(&app);
+    let _ = execute!(io::stdout(), DisableMouseCapture);
     ratatui::restore();
     result
 }

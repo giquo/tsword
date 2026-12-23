@@ -87,8 +87,13 @@ pub enum Align {
     Bottom,
 }
 
+mod mouse;
+pub use mouse::PaneView;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Pending {
+    /// `Espacio`, la tecla líder.
+    Leader,
     G,
     Z,
     OpenBracket,
@@ -134,6 +139,9 @@ pub struct App {
     /// Dónde quedaron los selectores (versión, libro, capítulo) del panel
     /// con foco en el último dibujo.
     pub selector_rects: [Rect; 3],
+    /// Paneles y diccionario del último dibujo, para el ratón.
+    pub views: Vec<PaneView>,
+    pub dict_rect: Rect,
     pub completion: Option<Completion>,
     pub show_strongs: bool,
     /// Panel del diccionario en pantallas anchas aunque no haya entrada
@@ -242,6 +250,8 @@ impl App {
             strong: None,
             strong_focus: false,
             selector_rects: [Rect::default(); 3],
+            views: Vec::new(),
+            dict_rect: Rect::default(),
             completion: None,
             show_strongs: saved.strongs,
             show_dict: saved.dict,
@@ -1694,6 +1704,7 @@ impl App {
                 Pending::Mark => "m",
                 Pending::GotoMark => "'",
                 Pending::Window => "^W",
+                Pending::Leader => "␣",
                 Pending::Highlight(_) => "r",
             });
         }
@@ -1989,16 +2000,8 @@ impl App {
             (KeyCode::Char('H'), false) => self.screen_verse(0.0),
             (KeyCode::Char('M'), false) => self.screen_verse(0.5),
             (KeyCode::Char('L'), false) => self.screen_verse(1.0),
-            (KeyCode::Char('q'), false) => {
-                if self.strong.is_some() {
-                    self.strong = None;
-                    self.strong_focus = false;
-                } else if self.panes.len() > 1 {
-                    self.close_pane();
-                } else {
-                    self.quit = true;
-                }
-            }
+            (KeyCode::Char(' '), false) => self.pending = Some(Pending::Leader),
+            (KeyCode::Char('q'), false) => self.message = Some((t("tui.close_hint"), false)),
             (KeyCode::Esc, _) => {
                 self.count = None;
                 if self.strong.is_some() && self.strong_focus {
@@ -2198,7 +2201,7 @@ impl App {
             (KeyCode::Char('d'), true) => view.scroll += half,
             (KeyCode::Char('u'), true) => view.scroll = view.scroll.saturating_sub(half),
             (KeyCode::Char('G'), false) => view.scroll = usize::MAX / 2,
-            (KeyCode::Char('q') | KeyCode::Esc, false) => {
+            (KeyCode::Esc, false) => {
                 self.strong = None;
                 self.strong_focus = false;
             }
@@ -2275,6 +2278,14 @@ impl App {
                             self.highlight(Some(m), n)
                         }
                     }
+                }
+            }
+            (Pending::Leader, 'q') if !ctrl => {
+                if self.strong.is_some() {
+                    self.strong = None;
+                    self.strong_focus = false;
+                } else {
+                    self.close_pane();
                 }
             }
             (Pending::Window, c) => {
