@@ -156,9 +156,9 @@ Un toque enfoca el panel y pone el cursor en el versículo o la palabra; en la p
 
 ### Gestor de paquetes (`gp`)
 
-Lista los módulos de los catálogos, quitando los bloqueados y los repetidos. Arranca filtrado por el idioma de la interfaz.
+Lista los módulos de los catálogos, quitando los bloqueados y los repetidos. Arranca en el idioma de la interfaz; el idioma es un filtro aparte del texto.
 
-`j`/`k` mover · `/` filtrar (una palabra que es un código de idioma, como `es` o `grc`, filtra por idioma; las demás buscan en el nombre y la descripción) · `s` solo con Strong · `t` tipo (Biblias / diccionarios / todo) · `Enter` instalar (en segundo plano) · `x` quitar · `u` actualizar catálogos · `q` cerrar.
+`j`/`k` mover · `/` filtrar (una palabra que es un código de idioma, como `es` o `grc`, filtra por idioma; las demás buscan en el nombre y la descripción) · `l` idioma (un código; vacío, todos) · `I` solo instalados, de cualquier tipo e idioma (otra vez: como estaba) · `s` solo con Strong · `t` tipo (Biblias / diccionarios / todo) · `Enter` instalar (en segundo plano) · `x` quitar · `u` actualizar catálogos · `q` cerrar.
 
 ## Temas
 

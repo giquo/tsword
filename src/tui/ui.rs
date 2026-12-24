@@ -13,7 +13,7 @@ use super::app::{Align, App, HighlightMenu, Mode, Overlay, PaneView, ThemePicker
 use super::finder::{self, Finder, Hit, Index};
 use super::help::{self, Help};
 use super::highlight;
-use super::packages::Packages;
+use super::packages::{Packages, Typing};
 use super::picker::{Kind, Picker};
 use super::state::DictPos;
 use super::text;
@@ -546,17 +546,29 @@ fn draw_packages(f: &mut Frame, p: &mut Packages, area: Rect) {
     ])
     .areas(inner);
 
-    let filter_text = if p.typing { format!("{}▏", p.filter) } else { p.filter.clone() };
+    let typed = |text: &str, which: Typing, empty: String| {
+        if p.typing == Some(which) {
+            Span::styled(format!("{text}▏"), Style::new().fg(theme::current().accent))
+        } else {
+            Span::raw(if text.is_empty() { empty } else { text.to_string() })
+        }
+    };
     let line = Line::from(vec![
         Span::styled(format!("{}: ", t("pkg.type")), Style::new().fg(theme::current().dim)),
         Span::raw(p.kind.label()),
+        Span::styled(format!("   {}: ", t("info.lang")), Style::new().fg(theme::current().dim)),
+        typed(&p.lang, Typing::Lang, t("pkg.all")),
         Span::styled(format!("   {}: ", t("col.strong")), Style::new().fg(theme::current().dim)),
         Span::raw(if p.only_strongs { t("pkg.strong_only") } else { t("pkg.all") }),
         Span::styled(format!("   {}: ", t("pkg.filter")), Style::new().fg(theme::current().dim)),
-        Span::styled(filter_text, if p.typing { Style::new().fg(theme::current().accent) } else { Style::new() }),
+        typed(&p.filter, Typing::Text, String::new()),
         Span::styled(
             format!("   {}/{}", p.shown.len(), p.total()),
             Style::new().fg(theme::current().dim),
+        ),
+        Span::styled(
+            if p.only_installed { format!("   ● {}", t("pkg.only_installed")) } else { String::new() },
+            Style::new().fg(Color::Green),
         ),
     ]);
     f.render_widget(Paragraph::new(line), filters);

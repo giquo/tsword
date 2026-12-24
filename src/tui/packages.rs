@@ -28,6 +28,13 @@ impl KindFilter {
     }
 }
 
+/// El filtro que se está escribiendo.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Typing {
+    Text,
+    Lang,
+}
+
 pub enum Job {
     Updated(Result<usize, String>),
     Installed(String, Result<(), String>),
@@ -37,11 +44,18 @@ pub struct Packages {
     all: Vec<Entry>,
     pub shown: Vec<usize>,
     pub filter: String,
-    pub typing: bool,
+    /// Código de idioma (`es`, `grc`…); vacío, todos.
+    pub lang: String,
+    pub typing: Option<Typing>,
+    /// El idioma de antes de escribir otro, por si se cancela con `Esc`.
+    lang_before: String,
     pub selected: usize,
     pub scroll: usize,
     pub kind: KindFilter,
     pub only_strongs: bool,
+    pub only_installed: bool,
+    /// Tipo e idioma de antes de `I`, para volver a ellos.
+    before_installed: Option<(KindFilter, String)>,
     pub installed: HashSet<String>,
     pub busy: Option<String>,
     pending_g: bool,
@@ -59,26 +73,34 @@ pub enum Outcome {
 
 impl Packages {
     pub fn new() -> Packages {
-        let mut p = Packages {
-            all: Vec::new(),
-            shown: Vec::new(),
-            // Empieza mostrando los módulos en el idioma de la interfaz.
-            filter: crate::i18n::lang().code().to_string(),
-            typing: false,
-            selected: 0,
-            scroll: 0,
-            kind: KindFilter::Bibles,
-            only_strongs: false,
-            installed: HashSet::new(),
-            busy: None,
-            pending_g: false,
-            rx: None,
-        };
+        // Empieza mostrando los módulos en el idioma de la interfaz.
+        let mut p = Packages::empty(crate::i18n::lang().code());
         p.reload();
         if !repo::has_catalogs() {
             p.start_update();
         }
         p
+    }
+
+    fn empty(lang: &str) -> Packages {
+        Packages {
+            all: Vec::new(),
+            shown: Vec::new(),
+            filter: String::new(),
+            lang: lang.to_string(),
+            typing: None,
+            lang_before: String::new(),
+            selected: 0,
+            scroll: 0,
+            kind: KindFilter::Bibles,
+            only_strongs: false,
+            only_installed: false,
+            before_installed: None,
+            installed: HashSet::new(),
+            busy: None,
+            pending_g: false,
+            rx: None,
+        }
     }
 
     fn reload(&mut self) {
@@ -120,6 +142,10 @@ impl Packages {
             })
             .collect();
         let langs: HashSet<&str> = langs.iter().map(String::as_str).collect();
+        let is_lang = |lang: &str, code: &str| lang == code || lang.split(['-', '_']).next() == Some(code);
+        let wanted = self.lang.trim().to_lowercase();
+        // A medio escribir, lo que empieza así.
+        let whole = langs.contains(wanted.as_str());
         self.shown = self
             .all
             .iter()
@@ -130,6 +156,11 @@ impl Packages {
                 KindFilter::All => true,
             })
             .filter(|(_, e)| !self.only_strongs || e.conf.has_strongs())
+            .filter(|(_, e)| !self.only_installed || self.installed.contains(&e.conf.name.to_lowercase()))
+            .filter(|(_, e)| {
+                let lang = e.conf.lang().to_lowercase();
+                if whole { is_lang(&lang, &wanted) } else { lang.starts_with(&wanted) }
+            })
             .filter(|(_, e)| {
                 let lang = e.conf.lang().to_lowercase();
                 let hay = deunicode::deunicode(&format!(
@@ -144,7 +175,7 @@ impl Packages {
                 // filtra por idioma ("es" no debe traer "ces1613eb").
                 words.iter().all(|w| {
                     if langs.contains(w.as_str()) {
-                        lang == *w || lang.split(['-', '_']).next() == Some(w.as_str())
+                        is_lang(&lang, w)
                     } else {
                         hay.contains(w.as_str())
                     }
@@ -153,6 +184,44 @@ impl Packages {
             .map(|(i, _)| i)
             .collect();
         self.selected = self.selected.min(self.shown.len().saturating_sub(1));
+    }
+
+    /// `I`: solo lo instalado, de cualquier tipo e idioma; después se puede
+    /// acotar con los demás filtros. Otra vez, vuelve a como estaba.
+    fn toggle_installed(&mut self) {
+        self.only_installed = !self.only_installed;
+        if self.only_installed {
+            self.before_installed = Some((self.kind, std::mem::take(&mut self.lang)));
+            self.kind = KindFilter::All;
+        } else if let Some((kind, lang)) = self.before_installed.take() {
+            self.kind = kind;
+            self.lang = lang;
+        }
+        self.selected = 0;
+        self.apply();
+    }
+
+    fn typing_key(&mut self, typing: Typing, code: KeyCode) {
+        let text = match typing {
+            Typing::Text => &mut self.filter,
+            Typing::Lang => &mut self.lang,
+        };
+        match code {
+            KeyCode::Esc if typing == Typing::Lang => {
+                self.lang = std::mem::take(&mut self.lang_before);
+                self.typing = None;
+            }
+            KeyCode::Esc | KeyCode::Enter => self.typing = None,
+            KeyCode::Backspace => {
+                text.pop();
+            }
+            KeyCode::Char(c) => {
+                text.push(c);
+                self.selected = 0;
+            }
+            _ => return,
+        }
+        self.apply();
     }
 
     pub fn entry(&self, row: usize) -> Option<&Entry> {
@@ -206,6 +275,7 @@ impl Packages {
             Job::Updated(Err(e)) => Outcome::Message(format!("{}: {e}", t("update.failed")), true),
             Job::Installed(name, Ok(())) => {
                 self.refresh_installed();
+                self.apply();
                 Outcome::Changed(Some(name.clone()), tf("pkg.installed", &[("module", &name)]))
             }
             Job::Installed(name, Err(e)) => Outcome::Message(format!("{name}: {e}"), true),
@@ -213,20 +283,8 @@ impl Packages {
     }
 
     pub fn key(&mut self, key: KeyEvent, page: usize) -> Outcome {
-        if self.typing {
-            match key.code {
-                KeyCode::Esc | KeyCode::Enter => self.typing = false,
-                KeyCode::Backspace => {
-                    self.filter.pop();
-                    self.apply();
-                }
-                KeyCode::Char(c) => {
-                    self.filter.push(c);
-                    self.selected = 0;
-                    self.apply();
-                }
-                _ => {}
-            }
+        if let Some(typing) = self.typing {
+            self.typing_key(typing, key.code);
             return Outcome::None;
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -244,10 +302,16 @@ impl Packages {
             KeyCode::Char('g') => self.pending_g = true,
             KeyCode::Char('G') => self.selected = n.saturating_sub(1),
             KeyCode::Char('/') => {
-                self.typing = true;
+                self.typing = Some(Typing::Text);
                 self.filter.clear();
                 self.apply();
             }
+            KeyCode::Char('l') => {
+                self.typing = Some(Typing::Lang);
+                self.lang_before = std::mem::take(&mut self.lang);
+                self.apply();
+            }
+            KeyCode::Char('I') => self.toggle_installed(),
             KeyCode::Char('s') => {
                 self.only_strongs = !self.only_strongs;
                 self.apply();
@@ -280,11 +344,79 @@ impl Packages {
                         return Outcome::Message(err.to_string(), true);
                     }
                     self.refresh_installed();
+                    self.apply();
                     return Outcome::Changed(None, tf("remove.done", &[("module", &name)]));
                 }
             }
             _ => {}
         }
         Outcome::None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sword::conf::Conf;
+
+    fn packages() -> Packages {
+        let entry = |name: &str, driver: &str, lang: &str| Entry {
+            repo: &repo::LOCAL,
+            conf: Conf::parse(&format!("[{name}]\nModDrv={driver}\nLang={lang}\nDescription=x\n")).unwrap(),
+        };
+        let mut p = Packages::empty("es");
+        p.all = vec![
+            entry("SpaRV", "zText", "es"),
+            entry("SpaMX", "zText", "es-MX"),
+            entry("KJV", "zText", "en"),
+            entry("Cesky", "zText", "ces"),
+            entry("StrongsGreek", "zLD", "en"),
+        ];
+        p.installed = ["kjv", "strongsgreek"].map(String::from).into();
+        p.apply();
+        p
+    }
+
+    fn names(p: &Packages) -> Vec<&str> {
+        (0..p.shown.len()).filter_map(|i| p.entry(i)).map(|e| e.conf.name.as_str()).collect()
+    }
+
+    fn press(p: &mut Packages, keys: &str) {
+        for c in keys.chars() {
+            let code = match c {
+                '\n' => KeyCode::Enter,
+                '\x1b' => KeyCode::Esc,
+                c => KeyCode::Char(c),
+            };
+            p.key(KeyEvent::new(code, KeyModifiers::NONE), 10);
+        }
+    }
+
+    #[test]
+    fn language_stays_while_searching_by_name() {
+        let mut p = packages();
+        assert_eq!(names(&p), ["SpaRV", "SpaMX"]);
+        press(&mut p, "/mx\n");
+        assert_eq!(names(&p), ["SpaMX"]);
+        press(&mut p, "len\n");
+        assert!(names(&p).is_empty());
+        press(&mut p, "/\n");
+        assert_eq!(names(&p), ["KJV"]);
+        // Cancelar deja el idioma que había; vacío, todos.
+        press(&mut p, "lce\x1b");
+        assert_eq!(names(&p), ["KJV"]);
+        press(&mut p, "l\n");
+        assert_eq!(names(&p), ["SpaRV", "SpaMX", "KJV", "Cesky"]);
+    }
+
+    #[test]
+    fn installed_ignores_kind_and_language_then_comes_back() {
+        let mut p = packages();
+        press(&mut p, "I");
+        assert_eq!(names(&p), ["KJV", "StrongsGreek"]);
+        press(&mut p, "t");
+        assert_eq!(names(&p), ["KJV"]);
+        press(&mut p, "I");
+        assert_eq!(names(&p), ["SpaRV", "SpaMX"]);
     }
 }
